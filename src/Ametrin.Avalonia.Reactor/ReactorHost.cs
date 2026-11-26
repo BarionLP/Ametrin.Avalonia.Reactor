@@ -32,7 +32,7 @@ public sealed class ReactorHost : Decorator
     }
 }
 
-internal sealed class ReactorItemHost<TComponent, TItem> : Decorator where TComponent : Component<TItem>, new()
+internal sealed class ReactorItemHost<TComponent, TItem> : Decorator where TComponent : ReactorComponent<TItem>, new()
 {
     private readonly ReactorRoot root;
 
@@ -57,7 +57,7 @@ internal sealed class ReactorItemHost<TComponent, TItem> : Decorator where TComp
     }
 }
 
-internal static class ItemTemplateCache<TComponent, TItem> where TComponent : Component<TItem>, new()
+internal static class ItemTemplateCache<TComponent, TItem> where TComponent : ReactorComponent<TItem>, new()
 {
     public static readonly IDataTemplate Instance = new FuncDataTemplate<TItem>((_, _) => new ReactorItemHost<TComponent, TItem>(), supportsRecycling: true);
 }

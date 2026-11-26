@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -68,6 +69,14 @@ internal static class Reconciler
         node.Unmounted = true;
         foreach (var child in node.Children) Unmount(child);
         node.Component?.Unmount();
+        if (node.Subscriptions is { } subscriptions)
+            foreach (var subscription in subscriptions.Values) subscription.Dispose();
+        node.ObservedCollection?.CollectionChanged -= node.CollectionHandler;
+    }
+
+    public static void RefreshChildren(Node node)
+    {
+        if (!node.Unmounted && node.Element is ControlElement element) ReconcileChildren(node, ChildrenOf(element));
     }
 
     public static void RestoreControlledValues(Node node)
@@ -75,7 +84,7 @@ internal static class Reconciler
         if (node.Unmounted || node.Element is not ControlElement { PropertyHandlers: { } handlers } element) return;
         var control = node.OwnControl!;
         foreach (var (property, value) in element.Props)
-            if (handlers.ContainsKey(property) && !Equals(control.GetValue(property), value))
+            if (value is not BoundValue && handlers.ContainsKey(property) && !Equals(control.GetValue(property), value))
                 control.SetValue(property, value);
     }
 
@@ -103,11 +112,12 @@ internal static class Reconciler
         {
             case ControlElement control:
                 node.OwnControl = control.Create();
-                UpdateProps(node.OwnControl, null, control);
+                UpdateProps(node, null, control);
                 UpdatePlainProps(node.OwnControl, null, control.PlainProps);
                 UpdateEvents(node, control);
                 UpdatePropertyHandlers(node, control);
-                ReconcileChildren(node, control.ChildElements);
+                ReconcileChildren(node, ChildrenOf(control));
+                UpdateCollectionSubscription(node, control);
                 break;
             case ComponentElement component:
                 MountComponent(node, component);
@@ -135,11 +145,12 @@ internal static class Reconciler
         {
             case ControlElement control:
                 var old = (ControlElement)previous;
-                UpdateProps(node.OwnControl!, old.Props, control);
+                UpdateProps(node, old.Props, control);
                 UpdatePlainProps(node.OwnControl!, old.PlainProps, control.PlainProps);
                 UpdateEvents(node, control);
                 UpdatePropertyHandlers(node, control);
-                ReconcileChildren(node, control.ChildElements);
+                ReconcileChildren(node, ChildrenOf(control));
+                UpdateCollectionSubscription(node, control);
                 break;
             case ComponentElement component when reset:
                 node.Component!.Unmount();
@@ -152,18 +163,49 @@ internal static class Reconciler
         }
     }
 
-    // Controlled props compare against the live value because the control may have changed it since the last render.
-    private static void UpdateProps(Control control, List<PropValue<AvaloniaProperty>>? previous, ControlElement next)
+    private static List<Element> ChildrenOf(ControlElement element)
     {
+        if (element.Source is null) return element.ChildElements;
+        if (element.ChildElements.Count > 0) throw new InvalidOperationException($"{element.ControlType.Name} cannot combine For with Children");
+        return element.Source.Elements();
+    }
+
+    private static void UpdateCollectionSubscription(Node node, ControlElement next)
+    {
+        var collection = next.Source?.Items as INotifyCollectionChanged;
+        if (ReferenceEquals(collection, node.ObservedCollection)) return;
+        node.ObservedCollection?.CollectionChanged -= node.CollectionHandler;
+        node.ObservedCollection = collection;
+        if (collection is null) return;
+        node.CollectionHandler ??= (_, _) => node.Root.InvalidateChildren(node);
+        collection.CollectionChanged += node.CollectionHandler;
+    }
+
+    // Controlled props compare against the live value because the control may have changed it since the last render.
+    private static void UpdateProps(Node node, List<PropValue<AvaloniaProperty>>? previous, ControlElement next)
+    {
+        var control = node.OwnControl!;
         foreach (var (property, value) in next.Props)
         {
-            var controlled = next.PropertyHandlers?.ContainsKey(property) ?? false;
+            var controlled = value is not BoundValue && (next.PropertyHandlers?.ContainsKey(property) ?? false);
             var changed = controlled ? !Equals(control.GetValue(property), value) : !TryFind(previous, property, out var old) || !Equals(old, value);
-            if (changed) control.SetValue(property, value);
+            if (!changed) continue;
+            Unbind(node, property);
+            if (value is BoundValue bound) (node.Subscriptions ??= [])[property] = bound.Subscribe(control, property);
+            else control.SetValue(property, value);
         }
         if (previous is null) return;
         foreach (var (property, _) in previous)
-            if (!TryFind(next.Props, property, out _)) control.ClearValue(property);
+        {
+            if (TryFind(next.Props, property, out _)) continue;
+            Unbind(node, property);
+            control.ClearValue(property);
+        }
+    }
+
+    private static void Unbind(Node node, AvaloniaProperty property)
+    {
+        if (node.Subscriptions is { } subscriptions && subscriptions.Remove(property, out var subscription)) subscription.Dispose();
     }
 
     private static void UpdatePlainProps(Control control, List<PropValue<PlainProperty>>? previous, List<PropValue<PlainProperty>>? next)

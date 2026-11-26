@@ -12,6 +12,7 @@ internal sealed class ReactorRoot
     private readonly HashSet<Node> dirty = [];
     private readonly List<EffectHook> effects = [];
     private readonly HashSet<Node> controlledChecks = [];
+    private readonly HashSet<Node> staleChildren = [];
     private bool flushPosted;
     private bool attached;
     private bool resetPending;
@@ -73,6 +74,17 @@ internal sealed class ReactorRoot
         PostFlush();
     }
 
+    public void InvalidateChildren(Node node)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.Post(() => InvalidateChildren(node));
+            return;
+        }
+        staleChildren.Add(node);
+        PostFlush();
+    }
+
     public void QueueControlledCheck(Node node)
     {
         controlledChecks.Add(node);
@@ -130,6 +142,12 @@ internal sealed class ReactorRoot
         try
         {
             RenderDirty();
+            if (staleChildren.Count > 0)
+            {
+                var stale = staleChildren.ToArray();
+                staleChildren.Clear();
+                foreach (var node in stale) Reconciler.RefreshChildren(node);
+            }
             foreach (var node in controlledChecks) Reconciler.RestoreControlledValues(node);
             controlledChecks.Clear();
         }

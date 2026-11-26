@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -13,12 +14,15 @@ internal sealed class Node(Element element, Node? parent, ReactorRoot root)
     public ReactorRoot Root { get; } = root;
     public int Depth { get; } = parent is null ? 0 : parent.Depth + 1;
     public List<Node> Children { get; set; } = [];
-    public Component? Component { get; set; }
+    public ReactorComponent? Component { get; set; }
     public Control? OwnControl { get; set; }
     public Dictionary<RoutedEvent, Action<RoutedEventArgs>>? Handlers { get; set; }
     public HashSet<RoutedEvent>? AttachedEvents { get; set; }
     public Dictionary<AvaloniaProperty, Action<object?>>? PropertyHandlers { get; set; }
     public bool ListensToProperties { get; set; }
+    public Dictionary<AvaloniaProperty, IDisposable>? Subscriptions { get; set; }
+    public INotifyCollectionChanged? ObservedCollection { get; set; }
+    public NotifyCollectionChangedEventHandler? CollectionHandler { get; set; }
     public bool Dirty { get; set; }
     public bool Unmounted { get; set; }
 

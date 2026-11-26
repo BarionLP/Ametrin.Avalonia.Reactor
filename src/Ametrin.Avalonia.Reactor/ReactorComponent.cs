@@ -1,8 +1,9 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 
 namespace Ametrin.Avalonia.Reactor;
 
-public abstract class Component
+public abstract class ReactorComponent
 {
     private readonly List<object> hooks = [];
     private Node? node;
@@ -40,6 +41,29 @@ public abstract class Component
         effect();
         return null;
     }, dependencies);
+
+    // Holds initial until the source pushes its first value, which happens after the first render.
+    protected T UseObservable<T>(IObservable<T> source, T initial)
+    {
+        var (value, setValue) = UseState(initial);
+        UseEffect(() => source.Subscribe(new ActionObserver<T>(setValue)).Dispose, source);
+        return value;
+    }
+
+    protected TValue UseProperty<TSource, TValue>(TSource source, Func<TSource, TValue> select) where TSource : INotifyPropertyChanged
+    {
+        var value = select(source);
+        var (_, setLatest) = UseState(value);
+        UseEffect(() =>
+        {
+            void OnChanged(object? sender, PropertyChangedEventArgs args) => setLatest(select(source));
+            source.PropertyChanged += OnChanged;
+            // Resyncs after switching sources and catches changes between render and subscribe.
+            setLatest(select(source));
+            return () => source.PropertyChanged -= OnChanged;
+        }, source);
+        return value;
+    }
 
     internal virtual void SetProps(object? props) { }
 
@@ -113,7 +137,7 @@ public abstract class Component
     }
 }
 
-public abstract class Component<TProps> : Component
+public abstract class ReactorComponent<TProps> : ReactorComponent
 {
     public TProps Props { get; private set; } = default!;
 
@@ -124,7 +148,7 @@ internal sealed class HookOrderException(Type component) : InvalidOperationExcep
 
 internal sealed class StateHook<T>
 {
-    public StateHook(T initial, Component owner)
+    public StateHook(T initial, ReactorComponent owner)
     {
         Value = initial;
         Set = value => owner.Dispatch(() =>

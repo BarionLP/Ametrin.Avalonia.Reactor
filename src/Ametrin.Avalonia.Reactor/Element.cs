@@ -33,6 +33,7 @@ public abstract class ControlElement : Element
     internal Dictionary<RoutedEvent, Action<RoutedEventArgs>>? Events { get; private protected set; }
     internal Dictionary<AvaloniaProperty, Action<object?>>? PropertyHandlers { get; private protected set; }
     internal List<Element> ChildElements { get; } = [];
+    internal ChildSource? Source { get; set; }
     internal abstract Type ControlType { get; }
     internal abstract Control Create();
 
@@ -61,6 +62,13 @@ public sealed class ControlElement<T> : ControlElement where T : Control, new()
         return this;
     }
 
+    // Values from the source go straight to the control without rendering. Updates from other threads are posted to the UI thread.
+    public ControlElement<T> Bind<TValue>(AvaloniaProperty<TValue> property, IObservable<TValue> source)
+    {
+        Put(Props, property, new BoundValue<TValue>(source));
+        return this;
+    }
+
     public ControlElement<T> On<TArgs>(RoutedEvent<TArgs> routedEvent, Action<TArgs> handler) where TArgs : RoutedEventArgs
     {
         (Events ??= [])[routedEvent] = args => handler((TArgs)args);
@@ -82,7 +90,7 @@ public sealed class ControlElement<T> : ControlElement where T : Control, new()
 
 public sealed class ComponentElement : Element
 {
-    internal ComponentElement(Type componentType, Func<Component> create, object? props)
+    internal ComponentElement(Type componentType, Func<ReactorComponent> create, object? props)
     {
         ComponentType = componentType;
         Create = create;
@@ -90,7 +98,7 @@ public sealed class ComponentElement : Element
     }
 
     internal Type ComponentType { get; }
-    internal Func<Component> Create { get; }
+    internal Func<ReactorComponent> Create { get; }
     internal object? Props { get; }
 }
 
@@ -110,6 +118,13 @@ public static class ElementExtensions
     public static ControlElement<T> Set<T, TControl, TValue>(this ControlElement<T> element, PlainProperty<TControl, TValue> property, TValue value) where T : TControl, new() where TControl : Control
     {
         element.SetPlain(property, value);
+        return element;
+    }
+
+    // Items are keys, so they must be unique and not null. A collection that raises CollectionChanged updates the children incrementally, and must be changed on the UI thread.
+    public static ControlElement<T> For<T, TItem>(this ControlElement<T> element, IEnumerable<TItem> items, Func<TItem, Element> render) where T : Panel, new()
+    {
+        element.Source = new ChildSource<TItem>(items, render);
         return element;
     }
 }

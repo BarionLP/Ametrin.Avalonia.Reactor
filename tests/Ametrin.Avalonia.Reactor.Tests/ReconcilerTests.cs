@@ -1,4 +1,7 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using Ametrin.Avalonia.Reactor;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.VisualTree;
@@ -23,6 +26,71 @@ public sealed class ReconcilerTests
         });
 
         await Assert.That(result).IsEqualTo((100d, 2, "card selected", false, true, "card", 0, 0));
+    }
+
+    [Test]
+    public async Task ObservablePropUpdatesTheControlDirectlyUntilReplaced()
+    {
+        var result = await Ui.Run(() =>
+        {
+            var source = new TextBlock { Text = "a" };
+            var host = Ui.Mount(TextBlock().Text(source.GetObservable(Avalonia.Controls.TextBlock.TextProperty)));
+            var target = (TextBlock)host.Child!;
+            var first = target.Text;
+            source.Text = "b";
+            var pushed = target.Text;
+            host.Render(TextBlock("plain"));
+            source.Text = "c";
+            return (first, pushed, target.Text);
+        });
+
+        await Assert.That(result).IsEqualTo(("a", "b", "plain"));
+    }
+
+    [Test]
+    public async Task ForRendersOnlyNewItemsAndStopsListeningWhenRemoved()
+    {
+        var result = await Ui.Run(() =>
+        {
+            var items = new CountingCollection { "a", "b" };
+            var renders = 0;
+            var host = Ui.Mount(StackPanel().For(items, item =>
+            {
+                renders++;
+                return TextBlock(item);
+            }));
+            var panel = (StackPanel)host.Child!;
+            var first = panel.Children[0];
+            items.Insert(0, "z");
+            items.Remove("b");
+            Ui.Flush();
+            var texts = string.Join(",", panel.Children.Cast<TextBlock>().Select(t => t.Text));
+            var kept = ReferenceEquals(first, panel.Children[1]);
+            var listening = items.Listeners;
+            host.Render(StackPanel());
+            return (texts, kept, renders, listening, items.Listeners, panel.Children.Count);
+        });
+
+        await Assert.That(result).IsEqualTo(("z,a", true, 3, 1, 0, 0));
+    }
+
+    private sealed class CountingCollection : ObservableCollection<string>
+    {
+        public int Listeners { get; private set; }
+
+        public override event NotifyCollectionChangedEventHandler? CollectionChanged
+        {
+            add
+            {
+                base.CollectionChanged += value;
+                Listeners++;
+            }
+            remove
+            {
+                base.CollectionChanged -= value;
+                Listeners--;
+            }
+        }
     }
 
     [Test]
@@ -73,13 +141,13 @@ public sealed class ReconcilerTests
         await Assert.That(result).IsEqualTo(("4,9", "25", true));
     }
 
-    private sealed class Square : Component<int>
+    private sealed class Square : ReactorComponent<int>
     {
         protected override Element Render() => Component<InitialSquare, int>(Props);
     }
 
     // Shows the square of its first props, so the text only changes when its state resets.
-    private sealed class InitialSquare : Component<int>
+    private sealed class InitialSquare : ReactorComponent<int>
     {
         protected override Element Render()
         {

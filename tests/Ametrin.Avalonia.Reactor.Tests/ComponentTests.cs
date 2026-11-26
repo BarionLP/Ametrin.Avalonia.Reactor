@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using Ametrin.Avalonia.Reactor;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using static Ametrin.Avalonia.Reactor.UI;
@@ -69,6 +71,27 @@ public sealed class ComponentTests
     }
 
     [Test]
+    public async Task SubscriptionHooksRenderTheLatestValues()
+    {
+        var result = await Ui.Run(() =>
+        {
+            var person = new Person { Name = "Ada" };
+            var source = new TextBlock { Text = "1" };
+            var host = Ui.Mount(Component<Badge, BadgeProps>(new(person, source.GetObservable(Avalonia.Controls.TextBlock.TextProperty))));
+            var text = (TextBlock)host.Child!;
+            var initial = text.Text;
+            person.Name = "Bob";
+            Ui.Flush();
+            var renamed = text.Text;
+            source.Text = "2";
+            Ui.Flush();
+            return (initial, renamed, text.Text);
+        });
+
+        await Assert.That(result).IsEqualTo(("Ada 1", "Bob 1", "Bob 2"));
+    }
+
+    [Test]
     public async Task StateChangeThatSwapsTheRootControlUpdatesTheParent()
     {
         var childType = await Ui.Run(() =>
@@ -113,7 +136,7 @@ public sealed class ComponentTests
         await Assert.That(mirrored).IsEqualTo(("abc", "abc"));
     }
 
-    private sealed class Counter : Component
+    private sealed class Counter : ReactorComponent
     {
         protected override Element Render()
         {
@@ -129,7 +152,7 @@ public sealed class ComponentTests
 
     private sealed record LoggedProps(RenderLog Log, string Text);
 
-    private sealed class Logged : Component<LoggedProps>
+    private sealed class Logged : ReactorComponent<LoggedProps>
     {
         protected override Element Render()
         {
@@ -140,7 +163,7 @@ public sealed class ComponentTests
 
     private sealed record EffectProps(List<string> Log, int Dependency);
 
-    private sealed class Effectful : Component<EffectProps>
+    private sealed class Effectful : ReactorComponent<EffectProps>
     {
         protected override Element Render()
         {
@@ -154,12 +177,39 @@ public sealed class ComponentTests
         }
     }
 
+    private sealed class Person : INotifyPropertyChanged
+    {
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public string Name
+        {
+            get;
+            set
+            {
+                field = value;
+                PropertyChanged?.Invoke(this, new(nameof(Name)));
+            }
+        } = "";
+    }
+
+    private sealed record BadgeProps(Person Person, IObservable<string?> Count);
+
+    private sealed class Badge : ReactorComponent<BadgeProps>
+    {
+        protected override Element Render()
+        {
+            var name = UseProperty(Props.Person, p => p.Name);
+            var count = UseObservable(Props.Count, "");
+            return TextBlock($"{name} {count}");
+        }
+    }
+
     private sealed class Remote
     {
         public Action<bool>? Set { get; set; }
     }
 
-    private sealed class Switch : Component<Remote>
+    private sealed class Switch : ReactorComponent<Remote>
     {
         protected override Element Render()
         {
@@ -169,7 +219,7 @@ public sealed class ComponentTests
         }
     }
 
-    private sealed class Mirror : Component
+    private sealed class Mirror : ReactorComponent
     {
         protected override Element Render()
         {

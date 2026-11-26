@@ -7,7 +7,7 @@ using static Ametrin.Avalonia.Reactor.UI;
 
 namespace ReactorSample;
 
-internal sealed class Gallery : Component
+internal sealed class Gallery : ReactorComponent
 {
     protected override Element Render() => DockPanel(
         Component<Counter>().WithKey("counter"),
@@ -16,7 +16,7 @@ internal sealed class Gallery : Component
     ).VerticalSpacing(24).Margin(new Thickness(24));
 }
 
-internal sealed class Counter : Component
+internal sealed class Counter : ReactorComponent
 {
     protected override Element Render()
     {
@@ -30,7 +30,7 @@ internal sealed class Counter : Component
 
 internal sealed record Todo(int Id, string Title, bool Done);
 
-internal sealed class TodoList : Component
+internal sealed class TodoList : ReactorComponent
 {
     protected override Element Render()
     {
@@ -62,7 +62,7 @@ internal sealed class TodoList : Component
 
 internal sealed record TodoRowProps(Todo Todo, Action<int> Toggle, Action<int> Remove);
 
-internal sealed class TodoRow : Component<TodoRowProps>
+internal sealed class TodoRow : ReactorComponent<TodoRowProps>
 {
     protected override Element Render() => StackPanel(
         CheckBox(Props.Todo.Title).IsChecked(Props.Todo.Done, _ => Props.Toggle(Props.Todo.Id)),
@@ -70,7 +70,7 @@ internal sealed class TodoRow : Component<TodoRowProps>
     ).Orientation(Orientation.Horizontal).Spacing(8);
 }
 
-internal sealed class NumberList : Component
+internal sealed class NumberList : ReactorComponent
 {
     protected override Element Render()
     {
@@ -79,7 +79,7 @@ internal sealed class NumberList : Component
     }
 }
 
-internal sealed class NumberRow : Component<int>
+internal sealed class NumberRow : ReactorComponent<int>
 {
     protected override Element Render() => TextBlock($"{Props} squared is {Props * Props}");
 }
