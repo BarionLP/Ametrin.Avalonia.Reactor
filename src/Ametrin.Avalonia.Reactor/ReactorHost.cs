@@ -19,6 +19,9 @@ public sealed class ReactorHost : Decorator
 
     public void Render(Element content) => root.Render(content);
 
+    // Re-renders every component in every host, including those whose props did not change. Meant for app-wide changes that components do not subscribe to, such as the UI language. Safe to call from any thread.
+    public static void RefreshAll() => ReactorRoot.InvalidateAll(resetHooksOnMismatch: false);
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
@@ -64,5 +67,5 @@ internal static class ItemTemplateCache<TComponent, TItem> where TComponent : Re
 
 internal static class HotReload
 {
-    public static void UpdateApplication(Type[]? updatedTypes) => ReactorRoot.InvalidateAll();
+    public static void UpdateApplication(Type[]? updatedTypes) => ReactorRoot.InvalidateAll(resetHooksOnMismatch: true);
 }

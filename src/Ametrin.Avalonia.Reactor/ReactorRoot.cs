@@ -1,4 +1,3 @@
-using System.Reflection.Metadata;
 using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -22,7 +21,7 @@ internal sealed class ReactorRoot
     {
         Dispatcher = host.Dispatcher;
         Node = new Node(RootElement.Instance, null, this) { OwnControl = host };
-        if (MetadataUpdater.IsSupported) roots.Add(this, null);
+        roots.Add(this, null);
     }
 
     public Dispatcher Dispatcher { get; }
@@ -86,14 +85,14 @@ internal sealed class ReactorRoot
         PostFlush();
     }
 
-    public static void InvalidateAll()
+    public static void InvalidateAll(bool resetHooksOnMismatch)
     {
-        foreach (var (root, _) in roots) root.Dispatcher.Post(root.InvalidateTree);
+        foreach (var (root, _) in roots) root.Dispatcher.Post(() => root.InvalidateTree(resetHooksOnMismatch));
     }
 
-    private void InvalidateTree()
+    private void InvalidateTree(bool resetHooksOnMismatch)
     {
-        ResetHooksOnMismatch = true;
+        ResetHooksOnMismatch |= resetHooksOnMismatch;
         Visit(Node);
 
         void Visit(Node node)

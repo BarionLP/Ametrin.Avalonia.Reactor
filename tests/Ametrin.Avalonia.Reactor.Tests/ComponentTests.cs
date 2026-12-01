@@ -37,10 +37,13 @@ public sealed class ComponentTests
             host.Render(Component<Logged, LoggedProps>(new(log, "a")));
             var afterEqual = log.Renders;
             host.Render(Component<Logged, LoggedProps>(new(log, "b")));
-            return (afterEqual, log.Renders);
+            var afterChanged = log.Renders;
+            ReactorHost.RefreshAll();
+            Ui.Flush();
+            return (afterEqual, afterChanged, log.Renders);
         });
 
-        await Assert.That(renders).IsEqualTo((1, 2));
+        await Assert.That(renders).IsEqualTo((1, 2, 3));
     }
 
     [Test]
