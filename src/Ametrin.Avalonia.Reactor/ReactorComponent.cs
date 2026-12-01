@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 
 namespace Ametrin.Avalonia.Reactor;
@@ -9,15 +8,15 @@ public abstract class ReactorComponent
     private Node? node;
     private int hookIndex;
 
-    protected abstract Element Render();
+    protected abstract Element Render(Use use);
 
-    protected (T Value, Action<T> Set) UseState<T>(T initial)
+    internal (T Value, Action<T> Set) State<T>(T initial)
     {
         if (!NextHook(out StateHook<T>? hook)) hook = AddHook(new StateHook<T>(initial, this));
         return (hook.Value, hook.Set);
     }
 
-    protected T UseMemo<T>(Func<T> factory, params ReadOnlySpan<object?> dependencies)
+    internal T Memo<T>(Func<T> factory, ReadOnlySpan<object?> dependencies)
     {
         if (!NextHook(out MemoHook<T>? hook)) return AddHook(new MemoHook<T>(factory(), dependencies.ToArray())).Value;
         if (!Same(hook.Dependencies, dependencies))
@@ -28,61 +27,12 @@ public abstract class ReactorComponent
         return hook.Value;
     }
 
-    protected void UseEffect(Func<Action?> effect, params ReadOnlySpan<object?> dependencies)
+    internal void Effect(Func<Action?> effect, ReadOnlySpan<object?> dependencies)
     {
         if (!NextHook(out EffectHook? hook)) hook = AddHook(new EffectHook());
         else if (Same(hook.Dependencies, dependencies)) return;
         hook.Dependencies = dependencies.ToArray();
         node!.Root.QueueEffect(hook, effect);
-    }
-
-    protected void UseEffect(Action effect, params ReadOnlySpan<object?> dependencies) => UseEffect(() =>
-    {
-        effect();
-        return null;
-    }, dependencies);
-
-    // Holds initial until the source pushes its first value, which happens after the first render.
-    protected T UseObservable<T>(IObservable<T> source, T initial)
-    {
-        var (value, setValue) = UseState(initial);
-        UseEffect(() => source.Subscribe(new ActionObserver<T>(setValue)).Dispose, source);
-        return value;
-    }
-
-    protected TValue UseProperty<TSource, TValue>(TSource source, Func<TSource, TValue> select) where TSource : INotifyPropertyChanged
-    {
-        var value = select(source);
-        var (_, setLatest) = UseState(value);
-        UseEffect(() =>
-        {
-            void OnChanged(object? sender, PropertyChangedEventArgs args) => setLatest(select(source));
-            source.PropertyChanged += OnChanged;
-            // Resyncs after switching sources and catches changes between render and subscribe.
-            setLatest(select(source));
-            return () => source.PropertyChanged -= OnChanged;
-        }, source);
-        return value;
-    }
-
-    // Pending from the first render, so the initial value is never shown as loaded. Changing a dependency starts a new load and keeps the previous value until it finishes.
-    protected AsyncValue<T> UseAsync<T>(Func<CancellationToken, Task<T>> load, T initial, params ReadOnlySpan<object?> dependencies)
-    {
-        var value = UseMemo(() =>
-        {
-            var created = new AsyncValue<T>(initial);
-            created.MarkPending();
-            return created;
-        });
-        UseEffect(() =>
-        {
-            _ = value.Load(load);
-            return value.Cancel;
-        }, dependencies);
-        UseObservable(value, value.Value);
-        UseObservable(value.IsPending, value.IsPending.Value);
-        UseObservable(value.Error, value.Error.Value);
-        return value;
     }
 
     internal virtual void SetProps(object? props) { }
@@ -133,7 +83,7 @@ public abstract class ReactorComponent
     private Element RenderWithHooks()
     {
         hookIndex = 0;
-        var element = Render();
+        var element = Render(new Use(this));
         if (hookIndex != hooks.Count) throw new HookOrderException(GetType());
         return element;
     }

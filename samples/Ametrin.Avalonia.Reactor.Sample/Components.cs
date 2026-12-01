@@ -9,7 +9,7 @@ namespace ReactorSample;
 
 internal sealed class Gallery : ReactorComponent
 {
-    protected override Element Render() => DockPanel(
+    protected override Element Render(Use use) => DockPanel(
         Component<Counter>().WithKey("counter"),
         Component<TodoList>().WithKey("todos"),
         Component<NumberList>().WithKey("numbers")
@@ -18,9 +18,9 @@ internal sealed class Gallery : ReactorComponent
 
 internal sealed class Counter : ReactorComponent
 {
-    protected override Element Render()
+    protected override Element Render(Use use)
     {
-        var (count, setCount) = UseState(0);
+        var (count, setCount) = use.State(0);
         return StackPanel(
             Button("Add").OnClick(() => setCount(count + 1)),
             TextBlock($"Clicked {count} times").VerticalAlignment(VerticalAlignment.Center)
@@ -32,11 +32,11 @@ internal sealed record Todo(int Id, string Title, bool Done);
 
 internal sealed class TodoList : ReactorComponent
 {
-    protected override Element Render()
+    protected override Element Render(Use use)
     {
-        var (todos, setTodos) = UseState(ImmutableList<Todo>.Empty);
-        var (draft, setDraft) = UseState("");
-        var (nextId, setNextId) = UseState(1);
+        var (todos, setTodos) = use.State(ImmutableList<Todo>.Empty);
+        var (draft, setDraft) = use.State("");
+        var (nextId, setNextId) = use.State(1);
 
         void Add()
         {
@@ -64,7 +64,7 @@ internal sealed record TodoRowProps(Todo Todo, Action<int> Toggle, Action<int> R
 
 internal sealed class TodoRow : ReactorComponent<TodoRowProps>
 {
-    protected override Element Render() => StackPanel(
+    protected override Element Render(Use use) => StackPanel(
         CheckBox(Props.Todo.Title).IsChecked(Props.Todo.Done, _ => Props.Toggle(Props.Todo.Id)),
         Button("Remove").OnClick(() => Props.Remove(Props.Todo.Id))
     ).Orientation(Orientation.Horizontal).Spacing(8);
@@ -72,14 +72,14 @@ internal sealed class TodoRow : ReactorComponent<TodoRowProps>
 
 internal sealed class NumberList : ReactorComponent
 {
-    protected override Element Render()
+    protected override Element Render(Use use)
     {
-        var numbers = UseMemo(() => Enumerable.Range(1, 10_000).ToArray());
+        var numbers = use.Memo(() => Enumerable.Range(1, 10_000).ToArray());
         return ListBox().ItemsSource(numbers).ItemTemplate(ItemTemplate<NumberRow, int>());
     }
 }
 
 internal sealed class NumberRow : ReactorComponent<int>
 {
-    protected override Element Render() => TextBlock($"{Props} squared is {Props * Props}");
+    protected override Element Render(Use use) => TextBlock($"{Props} squared is {Props * Props}");
 }

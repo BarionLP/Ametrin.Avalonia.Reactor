@@ -111,12 +111,12 @@ public sealed class ReconcilerTests
 
     private sealed class SlotContent : ReactorComponent<SlotRemote>
     {
-        protected override Element Render()
+        protected override Element Render(Use use)
         {
-            var (on, setOn) = UseState(false);
+            var (on, setOn) = use.State(false);
             Props.SetOn = setOn;
             Props.Renders++;
-            UseEffect(() => () => Props.Unmounted = true);
+            use.Effect(() => () => Props.Unmounted = true);
             return on ? Button("on") : TextBlock("off");
         }
     }
@@ -205,15 +205,15 @@ public sealed class ReconcilerTests
 
     private sealed class Square : ReactorComponent<int>
     {
-        protected override Element Render() => Component<InitialSquare, int>(Props);
+        protected override Element Render(Use use) => Component<InitialSquare, int>(Props);
     }
 
     // Shows the square of its first props, so the text only changes when its state resets.
     private sealed class InitialSquare : ReactorComponent<int>
     {
-        protected override Element Render()
+        protected override Element Render(Use use)
         {
-            var (initial, _) = UseState(Props);
+            var (initial, _) = use.State(Props);
             return TextBlock($"{initial * initial}");
         }
     }

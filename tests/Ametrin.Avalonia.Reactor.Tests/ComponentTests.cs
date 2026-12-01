@@ -80,7 +80,8 @@ public sealed class ComponentTests
         {
             var person = new Person { Name = "Ada" };
             var source = new TextBlock { Text = "1" };
-            var host = Ui.Mount(Component<Badge, BadgeProps>(new(person, source.GetObservable(Avalonia.Controls.TextBlock.TextProperty))));
+            var status = new Signal<string>("away");
+            var host = Ui.Mount(Component<Badge, BadgeProps>(new(person, source.GetObservable(Avalonia.Controls.TextBlock.TextProperty), status)));
             var text = (TextBlock)host.Child!;
             var initial = text.Text;
             person.Name = "Bob";
@@ -88,10 +89,13 @@ public sealed class ComponentTests
             var renamed = text.Text;
             source.Text = "2";
             Ui.Flush();
-            return (initial, renamed, text.Text);
+            var counted = text.Text;
+            status.Value = "online";
+            Ui.Flush();
+            return (initial, renamed, counted, text.Text);
         });
 
-        await Assert.That(result).IsEqualTo(("Ada 1", "Bob 1", "Bob 2"));
+        await Assert.That(result).IsEqualTo(("Ada 1 away", "Bob 1 away", "Bob 2 away", "Bob 2 online"));
     }
 
     [Test]
@@ -171,9 +175,9 @@ public sealed class ComponentTests
 
     private sealed class Counter : ReactorComponent
     {
-        protected override Element Render()
+        protected override Element Render(Use use)
         {
-            var (count, setCount) = UseState(0);
+            var (count, setCount) = use.State(0);
             return Button($"Count {count}").OnClick(() => setCount(count + 1));
         }
     }
@@ -187,7 +191,7 @@ public sealed class ComponentTests
 
     private sealed class Logged : ReactorComponent<LoggedProps>
     {
-        protected override Element Render()
+        protected override Element Render(Use use)
         {
             Props.Log.Renders++;
             return TextBlock(Props.Text);
@@ -198,10 +202,10 @@ public sealed class ComponentTests
 
     private sealed class Effectful : ReactorComponent<EffectProps>
     {
-        protected override Element Render()
+        protected override Element Render(Use use)
         {
             var (log, dependency) = Props;
-            UseEffect(() =>
+            use.Effect(() =>
             {
                 log.Add($"run {dependency}");
                 return () => log.Add($"cleanup {dependency}");
@@ -225,15 +229,16 @@ public sealed class ComponentTests
         } = "";
     }
 
-    private sealed record BadgeProps(Person Person, IObservable<string?> Count);
+    private sealed record BadgeProps(Person Person, IObservable<string?> Count, Signal<string> Status);
 
     private sealed class Badge : ReactorComponent<BadgeProps>
     {
-        protected override Element Render()
+        protected override Element Render(Use use)
         {
-            var name = UseProperty(Props.Person, p => p.Name);
-            var count = UseObservable(Props.Count, "");
-            return TextBlock($"{name} {count}");
+            var name = use.Property(Props.Person, p => p.Name);
+            var count = use.Observable(Props.Count, "");
+            var status = use.Signal(Props.Status);
+            return TextBlock($"{name} {count} {status}");
         }
     }
 
@@ -241,10 +246,10 @@ public sealed class ComponentTests
 
     private sealed class Loader : ReactorComponent<LoaderProps>
     {
-        protected override Element Render()
+        protected override Element Render(Use use)
         {
             var (requests, renders, id) = Props;
-            var user = UseAsync(_ => (requests[id] = new()).Task, "none", id);
+            var user = use.Async(_ => (requests[id] = new()).Task, "none", id);
             var text = $"{user.Value} {(user.IsPending.Value ? "pending" : "done")}";
             renders.Add(text);
             return TextBlock(text);
@@ -258,9 +263,9 @@ public sealed class ComponentTests
 
     private sealed class Switch : ReactorComponent<Remote>
     {
-        protected override Element Render()
+        protected override Element Render(Use use)
         {
-            var (on, setOn) = UseState(false);
+            var (on, setOn) = use.State(false);
             Props.Set = setOn;
             return on ? Button("on") : TextBlock("off");
         }
@@ -268,9 +273,9 @@ public sealed class ComponentTests
 
     private sealed class Mirror : ReactorComponent
     {
-        protected override Element Render()
+        protected override Element Render(Use use)
         {
-            var (text, setText) = UseState("");
+            var (text, setText) = use.State("");
             return StackPanel(TextBox().Text(text, value => setText(value ?? "")), TextBlock(text));
         }
     }
