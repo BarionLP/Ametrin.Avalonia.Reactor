@@ -33,18 +33,22 @@ public sealed class ReconcilerTests
     {
         var result = await Ui.Run(() =>
         {
-            var source = new TextBlock { Text = "a" };
-            var host = Ui.Mount(TextBlock().Text(source.GetObservable(Avalonia.Controls.TextBlock.TextProperty)));
+            var source = new Signal<string?>("a");
+            var host = Ui.Mount(TextBlock().Text(source));
             var target = (TextBlock)host.Child!;
             var first = target.Text;
-            source.Text = "b";
+            var writer = new Thread(() => source.Update(text => text + "b"));
+            writer.Start();
+            writer.Join();
+            var beforeDispatch = target.Text;
+            Ui.Flush();
             var pushed = target.Text;
             host.Render(TextBlock("plain"));
-            source.Text = "c";
-            return (first, pushed, target.Text);
+            source.Value = "c";
+            return (first, beforeDispatch, pushed, target.Text);
         });
 
-        await Assert.That(result).IsEqualTo(("a", "b", "plain"));
+        await Assert.That(result).IsEqualTo(("a", "a", "ab", "plain"));
     }
 
     [Test]
@@ -96,18 +100,33 @@ public sealed class ReconcilerTests
     [Test]
     public async Task KeyedChildrenKeepTheirControlsWhenReordered()
     {
-        var (sameInstances, texts) = await Ui.Run(() =>
+        var (sameInstances, texts, duplicates) = await Ui.Run(() =>
         {
             var host = Ui.Mount(StackPanel(TextBlock("a").WithKey("a"), TextBlock("b").WithKey("b"), TextBlock("c").WithKey("c")));
             var panel = (StackPanel)host.Child!;
             var before = panel.Children.ToArray();
             host.Render(StackPanel(TextBlock("c").WithKey("c"), TextBlock("a").WithKey("a")));
             var after = panel.Children.ToArray();
-            return (ReferenceEquals(after[0], before[2]) && ReferenceEquals(after[1], before[0]), string.Join(",", after.Cast<TextBlock>().Select(t => t.Text)));
+            var duplicates = new[] { "a", "new" }.Count(key => Throws(() => host.Render(StackPanel(TextBlock(key).WithKey(key), TextBlock(key).WithKey(key)))));
+            return (ReferenceEquals(after[0], before[2]) && ReferenceEquals(after[1], before[0]), string.Join(",", after.Cast<TextBlock>().Select(t => t.Text)), duplicates);
         });
 
         await Assert.That(sameInstances).IsTrue();
         await Assert.That(texts).IsEqualTo("c,a");
+        await Assert.That(duplicates).IsEqualTo(2);
+    }
+
+    private static bool Throws(Action action)
+    {
+        try
+        {
+            action();
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
     }
 
     [Test]

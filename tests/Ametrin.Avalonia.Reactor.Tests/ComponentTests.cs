@@ -92,6 +92,36 @@ public sealed class ComponentTests
     }
 
     [Test]
+    public async Task UseAsyncHoldsTheLastValueAndDropsSupersededLoads()
+    {
+        var steps = await Ui.Run(() =>
+        {
+            var requests = new Dictionary<int, TaskCompletionSource<string>>();
+            var renders = new List<string>();
+            var host = Ui.Mount(Component<Loader, LoaderProps>(new(requests, renders, 1)));
+            var text = (TextBlock)host.Child!;
+            var log = new List<string?> { text.Text };
+            requests[1].SetResult("a");
+            Ui.Flush();
+            log.Add(text.Text);
+            host.Render(Component<Loader, LoaderProps>(new(requests, renders, 2)));
+            Ui.Flush();
+            log.Add(text.Text);
+            host.Render(Component<Loader, LoaderProps>(new(requests, renders, 3)));
+            Ui.Flush();
+            requests[2].SetResult("stale");
+            Ui.Flush();
+            log.Add(text.Text);
+            requests[3].SetResult("c");
+            Ui.Flush();
+            log.Add(text.Text);
+            return (renders[0], string.Join(",", log));
+        });
+
+        await Assert.That(steps).IsEqualTo(("none pending", "none pending,a done,a pending,a pending,c done"));
+    }
+
+    [Test]
     public async Task StateChangeThatSwapsTheRootControlUpdatesTheParent()
     {
         var childType = await Ui.Run(() =>
@@ -201,6 +231,20 @@ public sealed class ComponentTests
             var name = UseProperty(Props.Person, p => p.Name);
             var count = UseObservable(Props.Count, "");
             return TextBlock($"{name} {count}");
+        }
+    }
+
+    private sealed record LoaderProps(Dictionary<int, TaskCompletionSource<string>> Requests, List<string> Renders, int Id);
+
+    private sealed class Loader : ReactorComponent<LoaderProps>
+    {
+        protected override Element Render()
+        {
+            var (requests, renders, id) = Props;
+            var user = UseAsync(_ => (requests[id] = new()).Task, "none", id);
+            var text = $"{user.Value} {(user.IsPending.Value ? "pending" : "done")}";
+            renders.Add(text);
+            return TextBlock(text);
         }
     }
 

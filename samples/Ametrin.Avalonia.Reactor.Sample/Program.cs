@@ -3,7 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media;
-using Avalonia.Themes.Fluent;
+using Avalonia.Themes.Fluent2;
 using ReactorSample;
 using static Ametrin.Avalonia.Reactor.UI;
 
@@ -11,7 +11,7 @@ return AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLi
 
 internal sealed class App : Application
 {
-    public override void Initialize() => Styles.Add(new FluentTheme());
+    public override void Initialize() => Styles.Add(new Fluent2Theme());
 
     public override void OnFrameworkInitializationCompleted()
     {

@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -26,28 +27,35 @@ internal static class Reconciler
         else node.Children[0] = Reconcile(node.Children[0], element, node);
     }
 
-    public static void ReconcileChildren(Node parent, List<Element> next)
+    public static void ReconcileChildren(Node parent, ReadOnlySpan<Element> next)
     {
         var old = parent.Children;
-        if (next.Count == 0 && old.Count == 0) return;
+        if (next.Length == 0 && old.Count == 0) return;
 
-        Dictionary<object, Node>? keyed = null;
+        // Keys stay in the map with a null node once used, which also catches duplicates.
+        Dictionary<object, Node?>? keyed = null;
         foreach (var child in old)
             if (child.Element.Key is { } key) (keyed ??= []).Add(key, child);
 
-        HashSet<object>? keys = null;
         var cursor = 0;
-        var result = new List<Node>(next.Count);
+        var result = new List<Node>(next.Length);
         foreach (var element in next)
         {
-            Node? match = null;
+            Node? match;
             if (element.Key is not { } key) match = NextUnkeyed(old, ref cursor);
-            else if (!(keys ??= []).Add(key)) throw new InvalidOperationException($"Duplicate key '{key}' among the children of {parent.Element.GetType().Name}");
-            else keyed?.Remove(key, out match);
+            else
+            {
+                ref var slot = ref CollectionsMarshal.GetValueRefOrAddDefault(keyed ??= [], key, out var seen);
+                if (seen && slot is null) throw new InvalidOperationException($"Duplicate key '{key}' among the children of {parent.Element.GetType().Name}");
+                match = slot;
+                slot = null;
+            }
             result.Add(Reconcile(match, element, parent));
         }
 
-        if (keyed is not null) foreach (var stale in keyed.Values) Unmount(stale);
+        if (keyed is not null)
+            foreach (var stale in keyed.Values)
+                if (stale is not null) Unmount(stale);
         while (NextUnkeyed(old, ref cursor) is { } stale) Unmount(stale);
 
         parent.Children = result;
@@ -163,11 +171,11 @@ internal static class Reconciler
         }
     }
 
-    private static List<Element> ChildrenOf(ControlElement element)
+    private static ReadOnlySpan<Element> ChildrenOf(ControlElement element)
     {
         if (element.Source is null) return element.ChildElements;
-        if (element.ChildElements.Count > 0) throw new InvalidOperationException($"{element.ControlType.Name} cannot combine For with Children");
-        return element.Source.Elements();
+        if (element.ChildElements.Length > 0) throw new InvalidOperationException($"{element.ControlType.Name} cannot combine For with Children");
+        return CollectionsMarshal.AsSpan(element.Source.Elements());
     }
 
     private static void UpdateCollectionSubscription(Node node, ControlElement next)

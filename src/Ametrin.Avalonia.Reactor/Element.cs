@@ -32,7 +32,7 @@ public abstract class ControlElement : Element
     internal List<PropValue<PlainProperty>>? PlainProps { get; private set; }
     internal Dictionary<RoutedEvent, Action<RoutedEventArgs>>? Events { get; private protected set; }
     internal Dictionary<AvaloniaProperty, Action<object?>>? PropertyHandlers { get; private protected set; }
-    internal List<Element> ChildElements { get; } = [];
+    internal Element[] ChildElements { get; private protected set; } = [];
     internal ChildSource? Source { get; set; }
     internal abstract Type ControlType { get; }
     internal abstract Control Create();
@@ -83,7 +83,7 @@ public sealed class ControlElement<T> : ControlElement where T : Control, new()
 
     public ControlElement<T> Children(params ReadOnlySpan<Element> children)
     {
-        ChildElements.AddRange(children);
+        ChildElements = [.. ChildElements, .. children];
         return this;
     }
 }

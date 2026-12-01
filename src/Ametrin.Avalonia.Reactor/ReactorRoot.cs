@@ -1,4 +1,5 @@
 using System.Reflection.Metadata;
+using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Threading;
 
@@ -6,8 +7,7 @@ namespace Ametrin.Avalonia.Reactor;
 
 internal sealed class ReactorRoot
 {
-    private static readonly Lock rootsLock = new();
-    private static readonly List<WeakReference<ReactorRoot>> roots = [];
+    private static readonly ConditionalWeakTable<ReactorRoot, object?> roots = new();
 
     private readonly HashSet<Node> dirty = [];
     private readonly List<EffectHook> effects = [];
@@ -22,12 +22,7 @@ internal sealed class ReactorRoot
     {
         Dispatcher = host.Dispatcher;
         Node = new Node(RootElement.Instance, null, this) { OwnControl = host };
-        if (!MetadataUpdater.IsSupported) return;
-        lock (rootsLock)
-        {
-            roots.RemoveAll(r => !r.TryGetTarget(out _));
-            roots.Add(new(this));
-        }
+        if (MetadataUpdater.IsSupported) roots.Add(this, null);
     }
 
     public Dispatcher Dispatcher { get; }
@@ -93,11 +88,7 @@ internal sealed class ReactorRoot
 
     public static void InvalidateAll()
     {
-        ReactorRoot[] live;
-        lock (rootsLock)
-            live = [.. roots.Select(r => r.TryGetTarget(out var root) ? root : null).OfType<ReactorRoot>()];
-        foreach (var root in live)
-            root.Dispatcher.Post(root.InvalidateTree);
+        foreach (var (root, _) in roots) root.Dispatcher.Post(root.InvalidateTree);
     }
 
     private void InvalidateTree()
@@ -112,7 +103,7 @@ internal sealed class ReactorRoot
         }
     }
 
-    private void Commit(List<Element> elements)
+    private void Commit(ReadOnlySpan<Element> elements)
     {
         IsCommitting = true;
         ResettingState = resetPending;

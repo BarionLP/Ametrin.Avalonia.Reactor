@@ -17,26 +17,26 @@ public abstract class ReactorComponent
         return (hook.Value, hook.Set);
     }
 
-    protected T UseMemo<T>(Func<T> factory, params object?[] dependencies)
+    protected T UseMemo<T>(Func<T> factory, params ReadOnlySpan<object?> dependencies)
     {
-        if (!NextHook(out MemoHook<T>? hook)) return AddHook(new MemoHook<T>(factory(), dependencies)).Value;
-        if (!hook.Dependencies.SequenceEqual(dependencies))
+        if (!NextHook(out MemoHook<T>? hook)) return AddHook(new MemoHook<T>(factory(), dependencies.ToArray())).Value;
+        if (!Same(hook.Dependencies, dependencies))
         {
             hook.Value = factory();
-            hook.Dependencies = dependencies;
+            hook.Dependencies = dependencies.ToArray();
         }
         return hook.Value;
     }
 
-    protected void UseEffect(Func<Action?> effect, params object?[] dependencies)
+    protected void UseEffect(Func<Action?> effect, params ReadOnlySpan<object?> dependencies)
     {
         if (!NextHook(out EffectHook? hook)) hook = AddHook(new EffectHook());
-        else if (hook.Dependencies!.SequenceEqual(dependencies)) return;
-        hook.Dependencies = dependencies;
+        else if (Same(hook.Dependencies, dependencies)) return;
+        hook.Dependencies = dependencies.ToArray();
         node!.Root.QueueEffect(hook, effect);
     }
 
-    protected void UseEffect(Action effect, params object?[] dependencies) => UseEffect(() =>
+    protected void UseEffect(Action effect, params ReadOnlySpan<object?> dependencies) => UseEffect(() =>
     {
         effect();
         return null;
@@ -62,6 +62,26 @@ public abstract class ReactorComponent
             setLatest(select(source));
             return () => source.PropertyChanged -= OnChanged;
         }, source);
+        return value;
+    }
+
+    // Pending from the first render, so the initial value is never shown as loaded. Changing a dependency starts a new load and keeps the previous value until it finishes.
+    protected AsyncValue<T> UseAsync<T>(Func<CancellationToken, Task<T>> load, T initial, params ReadOnlySpan<object?> dependencies)
+    {
+        var value = UseMemo(() =>
+        {
+            var created = new AsyncValue<T>(initial);
+            created.MarkPending();
+            return created;
+        });
+        UseEffect(() =>
+        {
+            _ = value.Load(load);
+            return value.Cancel;
+        }, dependencies);
+        UseObservable(value, value.Value);
+        UseObservable(value.IsPending, value.IsPending.Value);
+        UseObservable(value.Error, value.Error.Value);
         return value;
     }
 
@@ -118,6 +138,8 @@ public abstract class ReactorComponent
         return element;
     }
 
+    private static bool Same(object?[] previous, ReadOnlySpan<object?> next) => previous.AsSpan().SequenceEqual(next, EqualityComparer<object?>.Default);
+
     private bool NextHook<THook>([NotNullWhen(true)] out THook? hook) where THook : class
     {
         if (hookIndex == hooks.Count)
@@ -171,7 +193,7 @@ internal sealed class MemoHook<T>(T value, object?[] dependencies)
 
 internal sealed class EffectHook
 {
-    public object?[]? Dependencies { get; set; }
+    public object?[] Dependencies { get; set; } = [];
     public Func<Action?>? Pending { get; set; }
     public Action? Cleanup { get; set; }
 }

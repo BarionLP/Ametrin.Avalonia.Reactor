@@ -73,21 +73,22 @@ internal abstract class ChildSource
 internal sealed class ChildSource<TItem>(IEnumerable<TItem> items, Func<TItem, Element> render) : ChildSource
 {
     private Dictionary<object, Element> cache = [];
+    private Dictionary<object, Element> spare = [];
 
     public override object Items => items;
 
     public override List<Element> Elements()
     {
-        var next = new Dictionary<object, Element>(cache.Count);
-        var elements = new List<Element>();
+        var elements = new List<Element>(cache.Count);
         foreach (var item in items)
         {
             object key = item ?? throw new InvalidOperationException("For does not support null items");
             if (!cache.TryGetValue(key, out var element)) element = render(item).WithKey(key);
-            next[key] = element;
+            spare[key] = element;
             elements.Add(element);
         }
-        cache = next;
+        (cache, spare) = (spare, cache);
+        spare.Clear();
         return elements;
     }
 }
