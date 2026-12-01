@@ -62,6 +62,8 @@ public sealed class ElementGenerator : IIncrementalGenerator
             source.AppendLine($"    public static {owner.Receiver} {property.Name}{owner.TypeParameters}({signature}, {property.ValueType} value){owner.Constraint} => element.Set({property.Field}, value);");
             source.AppendLine($"    public static {owner.Receiver} {property.Name}{owner.TypeParameters}({signature}, {property.ValueType} value, global::System.Action<{property.ValueType}> onChanged){owner.Constraint} => element.Set({property.Field}, value).OnChanged({property.Field}, onChanged);");
             source.AppendLine($"    public static {owner.Receiver} {property.Name}{owner.TypeParameters}({signature}, global::System.IObservable<{property.ValueType}> source){owner.Constraint} => element.Bind({property.Field}, source);");
+            if (property.IsSlot)
+                source.AppendLine($"    public static {owner.Receiver} {property.Name}{owner.TypeParameters}({signature}, {Element}? content){owner.Constraint} => element.Slot({property.Field}, content);");
         }
         foreach (var evt in owner.Events)
         {

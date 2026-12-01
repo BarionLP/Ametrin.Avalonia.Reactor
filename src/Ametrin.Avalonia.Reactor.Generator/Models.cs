@@ -7,7 +7,7 @@ internal enum ChildKind { None, Panel, Content, Decorator }
 
 internal sealed record ControlModel(string Name, string TypeName, ChildKind Kind, string? TextProperty);
 
-internal sealed record MemberModel(string Name, string Field, string ValueType);
+internal sealed record MemberModel(string Name, string Field, string ValueType, bool IsSlot = false);
 
 internal sealed record OwnerModel(string ClassName, string Receiver, string TypeParameters, string Constraint, EquatableArray<MemberModel> Properties, EquatableArray<MemberModel> Events);
 

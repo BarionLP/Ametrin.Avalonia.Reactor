@@ -9,6 +9,8 @@ internal sealed class ModelBuilder
     private const string AttributeName = "Ametrin.Avalonia.Reactor.GenerateElementsAttribute";
     private const string ElementType = "global::Ametrin.Avalonia.Reactor.ControlElement";
     private static readonly HashSet<string> ReservedNames = ["Set", "On", "OnChanged", "Children", "WithKey", "Key", "Equals", "GetHashCode", "GetType", "ToString", "MemberwiseClone", "Component"];
+    // Object properties that show a control but have no matching template property. Content is left out because it already takes children.
+    private static readonly HashSet<string> ExtraSlots = ["Tip", "InnerLeftContent", "InnerRightContent"];
     private static readonly HashSet<string> SkippedAttributes = ["System.ObsoleteAttribute", "System.Diagnostics.CodeAnalysis.ExperimentalAttribute", "Avalonia.Metadata.UnstableAttribute"];
     private static readonly SymbolDisplayFormat TypeFormat = SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
@@ -118,7 +120,7 @@ internal sealed class ModelBuilder
                 var valueType = type.TypeArguments[0];
                 var name = owner.Name + field.Name[..^"Property".Length];
                 if (!IsPublic(valueType) || ReservedNames.Contains(name) || !attachedNames.Add(name)) continue;
-                attached.Add(new(name, FieldAccess(field), valueType.ToDisplayString(TypeFormat)));
+                attached.Add(new(name, FieldAccess(field), valueType.ToDisplayString(TypeFormat), IsSlot(owner, field.Name[..^"Property".Length], valueType)));
             }
             if (attached.Count == 0) continue;
             ownerModels.Add(new(UniqueClassName(classNames, owner.Name + "AttachedElementExtensions"), $"{ElementType}<T>", "<T>", $" where T : {control.ToDisplayString(TypeFormat)}, new()", attached.ToImmutable(), ImmutableArray<MemberModel>.Empty));
@@ -143,8 +145,10 @@ internal sealed class ModelBuilder
         else if (Is(type, directProperty) && HasPublicSetter(owner, name)) valueType = type.TypeArguments[1];
         else return null;
 
-        return IsPublic(valueType) ? new(name, FieldAccess(field), valueType.ToDisplayString(TypeFormat)) : null;
+        return IsPublic(valueType) ? new(name, FieldAccess(field), valueType.ToDisplayString(TypeFormat), IsSlot(owner, name, valueType)) : null;
     }
+
+    private static bool IsSlot(INamedTypeSymbol owner, string name, ITypeSymbol valueType) => valueType.SpecialType == SpecialType.System_Object && name != "Content" && (ExtraSlots.Contains(name) || Chain(owner).Any(type => !type.GetMembers(name + "TemplateProperty").IsEmpty));
 
     private MemberModel? TryEvent(IFieldSymbol field)
     {

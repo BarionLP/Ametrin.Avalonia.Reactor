@@ -64,9 +64,15 @@ internal static class Reconciler
 
     public static void ReplaceInParent(Node node, Control previous)
     {
-        var owner = node.Parent;
-        while (owner is { OwnControl: null }) owner = owner.Parent;
-        var host = owner!.Host;
+        var current = node;
+        while (current.SlotProperty is null && current.Parent!.OwnControl is null) current = current.Parent;
+        var owner = current.Parent!;
+        if (current.SlotProperty is { } property)
+        {
+            owner.OwnControl!.SetValue(property, node.Control);
+            return;
+        }
+        var host = owner.Host;
         var index = host.IndexOf(previous);
         host.RemoveAt(index);
         host.Insert(index, node.Control);
@@ -76,6 +82,8 @@ internal static class Reconciler
     {
         node.Unmounted = true;
         foreach (var child in node.Children) Unmount(child);
+        if (node.Slots is { } slots)
+            foreach (var slot in slots.Values) Unmount(slot);
         node.Component?.Unmount();
         if (node.Subscriptions is { } subscriptions)
             foreach (var subscription in subscriptions.Values) subscription.Dispose();
@@ -92,7 +100,7 @@ internal static class Reconciler
         if (node.Unmounted || node.Element is not ControlElement { PropertyHandlers: { } handlers } element) return;
         var control = node.OwnControl!;
         foreach (var (property, value) in element.Props)
-            if (value is not BoundValue && handlers.ContainsKey(property) && !Equals(control.GetValue(property), value))
+            if (value is not (BoundValue or Element) && handlers.ContainsKey(property) && !Equals(control.GetValue(property), value))
                 control.SetValue(property, value);
     }
 
@@ -195,10 +203,16 @@ internal static class Reconciler
         var control = node.OwnControl!;
         foreach (var (property, value) in next.Props)
         {
+            if (value is Element content)
+            {
+                Unbind(node, property);
+                ReconcileSlot(node, property, content);
+                continue;
+            }
             var controlled = value is not BoundValue && (next.PropertyHandlers?.ContainsKey(property) ?? false);
             var changed = controlled ? !Equals(control.GetValue(property), value) : !TryFind(previous, property, out var old) || !Equals(old, value);
             if (!changed) continue;
-            Unbind(node, property);
+            Release(node, property);
             if (value is BoundValue bound) (node.Subscriptions ??= [])[property] = bound.Subscribe(control, property);
             else control.SetValue(property, value);
         }
@@ -206,9 +220,25 @@ internal static class Reconciler
         foreach (var (property, _) in previous)
         {
             if (TryFind(next.Props, property, out _)) continue;
-            Unbind(node, property);
+            Release(node, property);
             control.ClearValue(property);
         }
+    }
+
+    private static void ReconcileSlot(Node node, AvaloniaProperty property, Element content)
+    {
+        var slots = node.Slots ??= [];
+        slots.TryGetValue(property, out var old);
+        var slot = Reconcile(old, content, node);
+        slot.SlotProperty = property;
+        slots[property] = slot;
+        if (!ReferenceEquals(node.OwnControl!.GetValue(property), slot.Control)) node.OwnControl.SetValue(property, slot.Control);
+    }
+
+    private static void Release(Node node, AvaloniaProperty property)
+    {
+        Unbind(node, property);
+        if (node.Slots is { } slots && slots.Remove(property, out var slot)) Unmount(slot);
     }
 
     private static void Unbind(Node node, AvaloniaProperty property)

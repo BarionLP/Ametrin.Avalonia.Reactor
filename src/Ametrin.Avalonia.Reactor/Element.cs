@@ -69,6 +69,13 @@ public sealed class ControlElement<T> : ControlElement where T : Control, new()
         return this;
     }
 
+    // Mounts the content in this tree and sets the property to its control, for properties like SplitView.Pane that take a control instead of children. Null clears the property.
+    public ControlElement<T> Slot(AvaloniaProperty<object?> property, Element? content)
+    {
+        Put(Props, property, content);
+        return this;
+    }
+
     public ControlElement<T> On<TArgs>(RoutedEvent<TArgs> routedEvent, Action<TArgs> handler) where TArgs : RoutedEventArgs
     {
         (Events ??= [])[routedEvent] = args => handler((TArgs)args);

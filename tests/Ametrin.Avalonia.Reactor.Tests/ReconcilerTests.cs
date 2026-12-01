@@ -78,6 +78,49 @@ public sealed class ReconcilerTests
         await Assert.That(result).IsEqualTo(("z,a", true, 3, 1, 0, 0));
     }
 
+    [Test]
+    public async Task SlotContentIsPartOfTheTree()
+    {
+        var result = await Ui.Run(() =>
+        {
+            var remote = new SlotRemote();
+            var host = Ui.Mount(SplitView(TextBlock("main")).Pane(Component<SlotContent, SlotRemote>(remote)));
+            var split = (SplitView)host.Child!;
+            var first = split.Pane?.GetType().Name;
+            remote.SetOn!(true);
+            Ui.Flush();
+            var swapped = split.Pane?.GetType().Name;
+            host.Render(SplitView(TextBlock("main")).Pane(Component<SlotContent, SlotRemote>(remote)));
+            var kept = split.Pane?.GetType().Name;
+            ReactorHost.RefreshAll();
+            Ui.Flush();
+            var renders = remote.Renders;
+            host.Render(SplitView(TextBlock("main")));
+            return (first, swapped, kept, renders, split.Pane is null, remote.Unmounted);
+        });
+
+        await Assert.That(result).IsEqualTo(("TextBlock", "Button", "Button", 3, true, true));
+    }
+
+    private sealed class SlotRemote
+    {
+        public Action<bool>? SetOn { get; set; }
+        public int Renders { get; set; }
+        public bool Unmounted { get; set; }
+    }
+
+    private sealed class SlotContent : ReactorComponent<SlotRemote>
+    {
+        protected override Element Render()
+        {
+            var (on, setOn) = UseState(false);
+            Props.SetOn = setOn;
+            Props.Renders++;
+            UseEffect(() => () => Props.Unmounted = true);
+            return on ? Button("on") : TextBlock("off");
+        }
+    }
+
     private sealed class CountingCollection : ObservableCollection<string>
     {
         public int Listeners { get; private set; }

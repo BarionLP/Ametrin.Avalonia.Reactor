@@ -99,6 +99,8 @@ internal sealed class ReactorRoot
         {
             if (node.Component is not null) Invalidate(node);
             foreach (var child in node.Children) Visit(child);
+            if (node.Slots is { } slots)
+                foreach (var slot in slots.Values) Visit(slot);
         }
     }
 
