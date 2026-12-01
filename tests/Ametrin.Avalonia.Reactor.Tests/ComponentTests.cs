@@ -12,18 +12,22 @@ public sealed class ComponentTests
     [Test]
     public async Task ClicksUpdateStateThroughTheLatestHandler()
     {
-        var (content, sameControl) = await Ui.Run(() =>
+        var (counted, added, sameControl) = await Ui.Run(() =>
         {
             var host = Ui.Mount(Component<Counter>());
-            var button = (Button)host.Child!;
+            var panel = (StackPanel)host.Child!;
+            var button = (Button)panel.Children[0];
             button.RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
             Ui.Flush();
             button.RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
             Ui.Flush();
-            return (button.Content, ReferenceEquals(button, host.Child));
+            var counted = button.Content;
+            panel.Children[1].RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            Ui.Flush();
+            return (counted, button.Content, ReferenceEquals(button, panel.Children[0]));
         });
 
-        await Assert.That(content).IsEqualTo("Count 2");
+        await Assert.That((counted, added)).IsEqualTo(((object?)"Count 2", (object?)"Count 4"));
         await Assert.That(sameControl).IsTrue();
     }
 
@@ -177,8 +181,16 @@ public sealed class ComponentTests
     {
         protected override Element Render(Use use)
         {
-            var (count, setCount) = use.State(0);
-            return Button($"Count {count}").OnClick(() => setCount(count + 1));
+            var (count, setCount, updateCount) = use.State(0);
+            return StackPanel(
+                Button($"Count {count}").OnClick(() => setCount(count + 1)),
+                // Both updates run before the next render, so they must build on each other.
+                Button("+2").OnClick(() =>
+                {
+                    updateCount(c => c + 1);
+                    updateCount(c => c + 1);
+                })
+            );
         }
     }
 

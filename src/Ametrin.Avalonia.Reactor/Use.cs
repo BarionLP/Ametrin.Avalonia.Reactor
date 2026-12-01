@@ -9,7 +9,7 @@ public readonly ref struct Use
 
     internal Use(ReactorComponent component) => this.component = component;
 
-    public (T Value, Action<T> Set) State<T>(T initial) => component.State(initial);
+    public StateHandle<T> State<T>(T initial) => component.State(initial);
 
     public T Memo<T>(Func<T> factory, params ReadOnlySpan<object?> dependencies) => component.Memo(factory, dependencies);
 
@@ -65,4 +65,16 @@ public readonly ref struct Use
         Observable(value.Error, value.Error.Value);
         return value;
     }
+}
+
+// Update applies the change to the latest value when it runs, so several updates before the next render build on each other.
+public readonly struct StateHandle<T>(T value, Action<T> set, Action<Func<T, T>> update)
+{
+    public T Value { get; } = value;
+    public Action<T> Set { get; } = set;
+    public Action<Func<T, T>> Update { get; } = update;
+
+    public void Deconstruct(out T value, out Action<T> set) => (value, set) = (Value, Set);
+
+    public void Deconstruct(out T value, out Action<T> set, out Action<Func<T, T>> update) => (value, set, update) = (Value, Set, Update);
 }

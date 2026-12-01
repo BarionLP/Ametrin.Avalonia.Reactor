@@ -10,10 +10,10 @@ public abstract class ReactorComponent
 
     protected abstract Element Render(Use use);
 
-    internal (T Value, Action<T> Set) State<T>(T initial)
+    internal StateHandle<T> State<T>(T initial)
     {
         if (!NextHook(out StateHook<T>? hook)) hook = AddHook(new StateHook<T>(initial, this));
-        return (hook.Value, hook.Set);
+        return new(hook.Value, hook.Set, hook.Update);
     }
 
     internal T Memo<T>(Func<T> factory, ReadOnlySpan<object?> dependencies)
@@ -123,16 +123,20 @@ internal sealed class StateHook<T>
     public StateHook(T initial, ReactorComponent owner)
     {
         Value = initial;
-        Set = value => owner.Dispatch(() =>
-        {
-            if (EqualityComparer<T>.Default.Equals(Value, value)) return;
-            Value = value;
-            owner.Invalidate();
-        });
+        Set = value => owner.Dispatch(() => Apply(value, owner));
+        Update = change => owner.Dispatch(() => Apply(change(Value), owner));
     }
 
     public T Value { get; private set; }
     public Action<T> Set { get; }
+    public Action<Func<T, T>> Update { get; }
+
+    private void Apply(T value, ReactorComponent owner)
+    {
+        if (EqualityComparer<T>.Default.Equals(Value, value)) return;
+        Value = value;
+        owner.Invalidate();
+    }
 }
 
 internal sealed class MemoHook<T>(T value, object?[] dependencies)
