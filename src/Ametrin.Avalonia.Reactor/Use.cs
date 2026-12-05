@@ -10,77 +10,98 @@ public readonly ref struct Use
 
     internal Use(ReactorComponent component) => this.component = component;
 
-    public StateHandle<T> State<T>(T initial) => component.State(initial);
+    // Local state is a signal this component watches. To update only children, hold a signal without watching it (for example with Memo) and let the children watch it.
+    public Signal<T> State<T>(T initial) => component.State(initial);
 
+    public Signal<T> State<T>(Func<T> initial) => component.State(initial);
+
+    // Recomputes when a dependency changes. Without dependencies the value is computed once.
     public T Memo<T>(Func<T> factory, params ReadOnlySpan<object?> dependencies) => component.Memo(factory, dependencies);
 
-    // Not a hook, so it may be called conditionally. The component re-renders when the provided value changes.
+    public void OnMount(Func<Action?> effect) => component.Effect(effect, [], everyRender: false);
+
+    public void OnMount(Action effect) => OnMount(Wrap(effect));
+
+    public void OnRender(Func<Action?> effect) => component.Effect(effect, [], everyRender: true);
+
+    public void OnRender(Action effect) => OnRender(Wrap(effect));
+
+    // Also runs after the first render.
+    public void OnChange(Func<Action?> effect, object? dependency, params ReadOnlySpan<object?> dependencies) => component.Effect(effect, [dependency, .. dependencies], everyRender: false);
+
+    public void OnChange(Action effect, object? dependency, params ReadOnlySpan<object?> dependencies) => OnChange(Wrap(effect), dependency, dependencies);
+
+    // Not a hook, so it may be called conditionally. The component renders again when the provided value changes.
     public T Context<T>(Context<T> context) => component.ReadContext(context);
 
     public ControlRef<T> Ref<T>() where T : Control => Memo(static () => new ControlRef<T>());
 
-    public void Effect(Func<Action?> effect, params ReadOnlySpan<object?> dependencies) => component.Effect(effect, dependencies);
-
-    public void Effect(Action effect, params ReadOnlySpan<object?> dependencies) => component.Effect(() =>
+    // Stable delegates that always call the latest closure, so props holding them keep comparing equal.
+    public Action Callback(Action callback)
     {
-        effect();
-        return null;
-    }, dependencies);
-
-    // Holds initial until the source pushes its first value, which happens after the first render.
-    public T Observable<T>(IObservable<T> source, T initial)
-    {
-        var (value, setValue) = State(initial);
-        Effect(() => source.Subscribe(new ActionObserver<T>(setValue)).Dispose, source);
-        return value;
+        var hook = component.Callback(callback);
+        return hook.Stable ??= () => hook.Latest();
     }
 
-    public T Signal<T>(IReadOnlySignal<T> signal) => Observable(signal, signal.Value);
-
-    public TValue Property<TSource, TValue>(TSource source, Func<TSource, TValue> select) where TSource : INotifyPropertyChanged
+    public Action<T> Callback<T>(Action<T> callback)
     {
-        var value = select(source);
-        var (_, setLatest) = State(value);
-        Effect(() =>
+        var hook = component.Callback(callback);
+        return hook.Stable ??= arg => hook.Latest(arg);
+    }
+
+    public Func<TResult> Callback<TResult>(Func<TResult> callback)
+    {
+        var hook = component.Callback(callback);
+        return hook.Stable ??= () => hook.Latest();
+    }
+
+    public Func<T, TResult> Callback<T, TResult>(Func<T, TResult> callback)
+    {
+        var hook = component.Callback(callback);
+        return hook.Stable ??= arg => hook.Latest(arg);
+    }
+
+    // Renders again whenever the source changes.
+    public T Watch<T>(IReadOnlySignal<T> signal) => component.Watch(signal);
+
+    // Holds initial until the source pushes its first value.
+    public T Watch<T>(IObservable<T> source, T initial)
+    {
+        var signal = Memo(() => new Signal<T>(initial), source);
+        OnChange(() => source.Subscribe(new ActionObserver<T>(signal.Set)).Dispose, source);
+        return Watch(signal);
+    }
+
+    public TValue Watch<TSource, TValue>(TSource source, Func<TSource, TValue> select) where TSource : INotifyPropertyChanged
+    {
+        var latestSelect = Callback(select);
+        var signal = Memo(() => new Signal<TValue>(select(source)), source);
+        OnChange(() =>
         {
-            void OnChanged(object? sender, PropertyChangedEventArgs args) => setLatest(select(source));
+            void OnChanged(object? sender, PropertyChangedEventArgs args) => signal.Value = latestSelect(source);
             source.PropertyChanged += OnChanged;
-            // Resyncs after switching sources and catches changes between render and subscribe.
-            setLatest(select(source));
+            // catches changes between render and subscribe
+            signal.Value = latestSelect(source);
             return () => source.PropertyChanged -= OnChanged;
         }, source);
-        return value;
+        return Watch(signal);
     }
 
-    // Pending from the first render, so the initial value is never shown as loaded. Changing a dependency starts a new load and keeps the previous value until it finishes.
-    public AsyncValue<T> Async<T>(Func<CancellationToken, Task<T>> load, T initial, params ReadOnlySpan<object?> dependencies)
+    // Loads again when a dependency changes, without dependencies once. Superseded loads are cancelled.
+    public AsyncState<T> Async<T>(Func<CancellationToken, Task<T>> load, params ReadOnlySpan<object?> dependencies)
     {
-        var value = Memo(() =>
-        {
-            var created = new AsyncValue<T>(initial);
-            created.MarkPending();
-            return created;
-        });
-        Effect(() =>
+        var value = Memo(static () => new AsyncValue<T>());
+        component.Effect(() =>
         {
             _ = value.Load(load);
             return value.Cancel;
-        }, dependencies);
-        Observable(value, value.Value);
-        Observable(value.IsPending, value.IsPending.Value);
-        Observable(value.Error, value.Error.Value);
-        return value;
+        }, dependencies, everyRender: false);
+        return Watch(value);
     }
-}
 
-// Update applies the change to the latest value when it runs, so several updates before the next render build on each other.
-public readonly struct StateHandle<T>(T value, Action<T> set, Action<Func<T, T>> update)
-{
-    public T Value { get; } = value;
-    public Action<T> Set { get; } = set;
-    public Action<Func<T, T>> Update { get; } = update;
-
-    public void Deconstruct(out T value, out Action<T> set) => (value, set) = (Value, Set);
-
-    public void Deconstruct(out T value, out Action<T> set, out Action<Func<T, T>> update) => (value, set, update) = (Value, Set, Update);
+    private static Func<Action?> Wrap(Action effect) => () =>
+    {
+        effect();
+        return null;
+    };
 }

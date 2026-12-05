@@ -7,6 +7,7 @@ namespace Ametrin.Avalonia.Reactor.Generator;
 internal sealed class ModelBuilder
 {
     private const string AttributeName = "Ametrin.Avalonia.Reactor.GenerateElementsAttribute";
+    private const string ReactorAssembly = "Ametrin.Avalonia.Reactor";
     private const string ElementType = "global::Ametrin.Avalonia.Reactor.ControlElement";
     private static readonly HashSet<string> ReservedNames = ["Set", "On", "OnChanged", "Children", "WithKey", "Key", "Ref", "Equals", "GetHashCode", "GetType", "ToString", "MemberwiseClone", "Component"];
     // Object properties that show a control but have no matching template property. Content is left out because it already takes children.
@@ -24,9 +25,14 @@ internal sealed class ModelBuilder
     private readonly INamedTypeSymbol attachedProperty;
     private readonly INamedTypeSymbol routedEvent;
     private readonly CancellationToken token;
+    private readonly string generatedNamespace;
+    // Outside the reactor only the owners of the target assemblies are emitted, base types already have their extensions in the reactor.
+    private readonly ImmutableArray<IAssemblySymbol>? emittedAssemblies;
 
-    private ModelBuilder(Compilation compilation, CancellationToken token)
+    private ModelBuilder(Compilation compilation, CancellationToken token, string generatedNamespace, ImmutableArray<IAssemblySymbol>? emittedAssemblies)
     {
+        this.generatedNamespace = generatedNamespace;
+        this.emittedAssemblies = emittedAssemblies;
         control = compilation.GetTypeByMetadataName("Avalonia.Controls.Control")!;
         topLevel = compilation.GetTypeByMetadataName("Avalonia.Controls.TopLevel")!;
         panel = compilation.GetTypeByMetadataName("Avalonia.Controls.Panel")!;
@@ -41,17 +47,21 @@ internal sealed class ModelBuilder
 
     public static GenerationModel Build(Compilation compilation, CancellationToken token)
     {
-        var assemblyNames = compilation.Assembly.GetAttributes()
+        var attributes = compilation.Assembly.GetAttributes()
             .Where(a => a.AttributeClass?.ToDisplayString() == AttributeName && a.ConstructorArguments is [{ Value: string }])
-            .Select(a => (string)a.ConstructorArguments[0].Value!)
-            .ToHashSet();
-        if (assemblyNames.Count == 0) return GenerationModel.Empty;
+            .ToImmutableArray();
+        if (attributes.IsEmpty) return GenerationModel.Empty;
+
+        var assemblyNames = attributes.Select(a => (string)a.ConstructorArguments[0].Value!).ToHashSet();
+        var generatedNamespace = attributes.SelectMany(a => a.NamedArguments).Where(a => a.Key == "Namespace").Select(a => a.Value.Value as string).FirstOrDefault(n => n is not null)
+            ?? compilation.AssemblyName ?? ReactorAssembly;
 
         var assemblies = compilation.SourceModule.ReferencedAssemblySymbols.Where(a => assemblyNames.Contains(a.Name)).ToImmutableArray();
+        if (assemblyNames.Contains(compilation.Assembly.Name)) assemblies = assemblies.Add(compilation.Assembly);
         if (assemblies.IsEmpty) return GenerationModel.Empty;
-        if (Cache.TryGetValue(assemblies[0], out var cached) && cached.Assemblies.SequenceEqual(assemblies, SymbolEqualityComparer.Default.Equals)) return cached.Model;
+        if (Cache.TryGetValue(assemblies[0], out var cached) && cached.Namespace == generatedNamespace && cached.Assemblies.SequenceEqual(assemblies, SymbolEqualityComparer.Default.Equals)) return cached.Model;
 
-        var builder = new ModelBuilder(compilation, token);
+        var builder = new ModelBuilder(compilation, token, generatedNamespace, compilation.Assembly.Name == ReactorAssembly ? null : assemblies);
         if (builder.control is null) return GenerationModel.Empty;
 
         var types = assemblies
@@ -61,14 +71,14 @@ internal sealed class ModelBuilder
             .ToImmutableArray();
 
         var model = builder.Build(types);
-        Cache.AddOrUpdate(assemblies[0], new(assemblies, model));
+        Cache.AddOrUpdate(assemblies[0], new(assemblies, generatedNamespace, model));
         return model;
     }
 
     // Roslyn reuses metadata assembly symbols across compilations while the references stay the same, so edits to source skip the scan.
     private static readonly ConditionalWeakTable<IAssemblySymbol, CachedModel> Cache = new();
 
-    private sealed record CachedModel(ImmutableArray<IAssemblySymbol> Assemblies, GenerationModel Model);
+    private sealed record CachedModel(ImmutableArray<IAssemblySymbol> Assemblies, string Namespace, GenerationModel Model);
 
     private GenerationModel Build(ImmutableArray<INamedTypeSymbol> types)
     {
@@ -103,7 +113,7 @@ internal sealed class ModelBuilder
             }
 
             generatedNames[owner] = names;
-            if (properties.Count == 0 && events.Count == 0) continue;
+            if (properties.Count == 0 && events.Count == 0 || !IsEmitted(owner)) continue;
 
             var (receiver, typeParameters, constraint) = Receiver(owner);
             ownerModels.Add(new(UniqueClassName(classNames, owner.Name + "ElementExtensions"), receiver, typeParameters, constraint, properties.ToImmutable(), events.ToImmutable()));
@@ -123,16 +133,19 @@ internal sealed class ModelBuilder
                 attached.Add(new(name, FieldAccess(field), valueType.ToDisplayString(TypeFormat), IsSlot(owner, field.Name[..^"Property".Length], valueType)));
             }
             if (attached.Count == 0) continue;
-            ownerModels.Add(new(UniqueClassName(classNames, owner.Name + "AttachedElementExtensions"), $"{ElementType}<T>", "<T>", $" where T : {control.ToDisplayString(TypeFormat)}, new()", attached.ToImmutable(), ImmutableArray<MemberModel>.Empty));
+            ownerModels.Add(new(UniqueClassName(classNames, owner.Name + "AttachedElementExtensions"), $"{ElementType}<T>", "<T>", $" where T : {control.ToDisplayString(TypeFormat)}, new()", attached.ToImmutable(), ImmutableArray<MemberModel>.Empty, IsAttached: true));
         }
 
         var controlModels = controls
+            .Where(IsEmitted)
             .Where(t => !ReservedNames.Contains(t.Name))
             .Select(t => new ControlModel(t.Name, t.ToDisplayString(TypeFormat), KindOf(t), TextPropertyOf(t)))
             .ToImmutableArray();
 
-        return new(controlModels, ownerModels.ToImmutable());
+        return new(generatedNamespace, controlModels, ownerModels.ToImmutable());
     }
+
+    private bool IsEmitted(INamedTypeSymbol type) => emittedAssemblies is not { } assemblies || assemblies.Contains(type.ContainingAssembly, SymbolEqualityComparer.Default);
 
     private MemberModel? TryProperty(IFieldSymbol field, INamedTypeSymbol owner)
     {

@@ -46,8 +46,9 @@ internal sealed class TodoList : ReactorComponent
             setDraft("");
         }
 
-        void Toggle(int id) => setTodos(todos.ConvertAll(todo => todo.Id == id ? todo with { Done = !todo.Done } : todo));
-        void Remove(int id) => setTodos(todos.RemoveAll(todo => todo.Id == id));
+        // stable delegates, so rows whose todo did not change skip rendering
+        var toggle = use.Callback((int id) => setTodos(todos.ConvertAll(todo => todo.Id == id ? todo with { Done = !todo.Done } : todo)));
+        var remove = use.Callback((int id) => setTodos(todos.RemoveAll(todo => todo.Id == id)));
 
         return StackPanel(
             StackPanel(
@@ -55,7 +56,7 @@ internal sealed class TodoList : ReactorComponent
                 Button("Add").OnClick(Add),
                 TextBlock($"{todos.Count(todo => !todo.Done)} open").VerticalAlignment(VerticalAlignment.Center)
             ).Orientation(Orientation.Horizontal).Spacing(8),
-            StackPanel([.. todos.Select(todo => Component<TodoRow, TodoRowProps>(new(todo, Toggle, Remove)).WithKey(todo.Id))]).Spacing(4)
+            StackPanel().For(todos, todo => todo.Id, todo => Component<TodoRow, TodoRowProps>(new(todo, toggle, remove))).Spacing(4)
         ).Spacing(8).DockPanelDock(Dock.Top);
     }
 }
@@ -75,11 +76,7 @@ internal sealed class NumberList : ReactorComponent
     protected override Element Render(Use use)
     {
         var numbers = use.Memo(() => Enumerable.Range(1, 10_000).ToArray());
-        return ListBox().ItemsSource(numbers).ItemTemplate(ItemTemplate<NumberRow, int>());
+        // virtualized, only the visible rows are rendered
+        return ListBox().For(numbers, number => Component(number, static (_, n) => TextBlock($"{n} squared is {n * n}")));
     }
-}
-
-internal sealed class NumberRow : ReactorComponent<int>
-{
-    protected override Element Render(Use use) => TextBlock($"{Props} squared is {Props * Props}");
 }

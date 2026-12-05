@@ -26,6 +26,9 @@ internal sealed class Node(Element element, Node? parent, ReactorRoot root)
     public INotifyCollectionChanged? ObservedCollection { get; set; }
     public NotifyCollectionChangedEventHandler? CollectionHandler { get; set; }
     public HashSet<Node>? Consumers { get; set; }
+    public Control? PlacedControl { get; set; }
+    public Exception? Error { get; set; }
+    public bool ShowsFallback { get; set; }
     public bool Dirty { get; set; }
     public bool Unmounted { get; set; }
 

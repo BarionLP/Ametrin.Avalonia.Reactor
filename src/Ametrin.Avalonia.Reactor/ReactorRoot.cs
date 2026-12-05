@@ -17,10 +17,11 @@ internal sealed class ReactorRoot
     private bool resetPending;
     private Element? content;
 
-    public ReactorRoot(Control host)
+    // parent links an item root to the node of its list, so context and boundaries above reach the items
+    public ReactorRoot(Control host, Node? parent = null)
     {
         Dispatcher = host.Dispatcher;
-        Node = new Node(RootElement.Instance, null, this) { OwnControl = host };
+        Node = new Node(RootElement.Instance, parent, this) { OwnControl = host };
         roots.Add(this, null);
     }
 
@@ -161,8 +162,10 @@ internal sealed class ReactorRoot
         {
             if (!node.Dirty || node.Unmounted) continue;
             var previous = node.Control;
-            Reconciler.RenderComponent(node);
-            if (node.Control != previous) Reconciler.ReplaceInParent(node, previous);
+            Reconciler.Rerender(node);
+            if (node.Control == previous) continue;
+            Reconciler.ReplaceInParent(node, previous);
+            Reconciler.PlaceOnNewControl(node);
         }
     }
 

@@ -10,10 +10,18 @@ public abstract class ReactorComponent
 
     protected abstract Element Render(Use use);
 
-    internal StateHandle<T> State<T>(T initial)
+    internal Signal<T> State<T>(Func<T> initial)
     {
-        if (!NextHook(out StateHook<T>? hook)) hook = AddHook(new StateHook<T>(initial, this));
-        return new(hook.Value, hook.Set, hook.Update);
+        if (!NextHook(out StateHook<T>? hook)) hook = AddHook(new StateHook<T>(new Signal<T>(initial())));
+        Watch(hook.Signal);
+        return hook.Signal;
+    }
+
+    internal Signal<T> State<T>(T initial)
+    {
+        if (!NextHook(out StateHook<T>? hook)) hook = AddHook(new StateHook<T>(new Signal<T>(initial)));
+        Watch(hook.Signal);
+        return hook.Signal;
     }
 
     internal T Memo<T>(Func<T> factory, ReadOnlySpan<object?> dependencies)
@@ -27,12 +35,30 @@ public abstract class ReactorComponent
         return hook.Value;
     }
 
-    internal void Effect(Func<Action?> effect, ReadOnlySpan<object?> dependencies)
+    // everyRender ignores the dependencies, otherwise the effect only runs again when they change
+    internal void Effect(Func<Action?> effect, ReadOnlySpan<object?> dependencies, bool everyRender)
     {
         if (!NextHook(out EffectHook? hook)) hook = AddHook(new EffectHook());
-        else if (Same(hook.Dependencies, dependencies)) return;
+        else if (!everyRender && Same(hook.Dependencies, dependencies)) return;
         hook.Dependencies = dependencies.ToArray();
         node!.Root.QueueEffect(hook, effect);
+    }
+
+    // Renders read the signal directly, the subscription only schedules a render when the value moved on.
+    internal T Watch<T>(IReadOnlySignal<T> signal)
+    {
+        var value = signal.Value;
+        if (!NextHook(out WatchHook<T>? hook)) hook = AddHook(new WatchHook<T>(this));
+        hook.Rendered = value;
+        Effect(() => signal.Subscribe(hook).Dispose, [signal], everyRender: false);
+        return value;
+    }
+
+    internal CallbackHook<TDelegate> Callback<TDelegate>(TDelegate latest) where TDelegate : Delegate
+    {
+        if (!NextHook(out CallbackHook<TDelegate>? hook)) hook = AddHook(new CallbackHook<TDelegate>());
+        hook.Latest = latest;
+        return hook;
     }
 
     internal T ReadContext<T>(Context<T> context)
@@ -43,7 +69,7 @@ public abstract class ReactorComponent
             (current.Consumers ??= []).Add(node);
             return (T)provider.Value!;
         }
-        return context.Default;
+        return context.HasDefault ? context.Default : throw new InvalidOperationException($"{GetType().Name} reads a {typeof(T).Name} context that is not provided");
     }
 
     internal virtual void SetProps(object? props) { }
@@ -78,6 +104,13 @@ public abstract class ReactorComponent
             effect.Cleanup = null;
             cleanup?.Invoke();
         }
+    }
+
+    // A render that threw must not run the effects it queued before failing.
+    internal void DiscardPendingEffects()
+    {
+        foreach (var hook in hooks)
+            if (hook is EffectHook effect) effect.Pending = null;
     }
 
     internal void Invalidate()
@@ -129,25 +162,28 @@ public abstract class ReactorComponent<TProps> : ReactorComponent
 
 internal sealed class HookOrderException(Type component) : InvalidOperationException($"Hooks in {component.Name} must be called in the same order on every render");
 
-internal sealed class StateHook<T>
+internal sealed class StateHook<T>(Signal<T> signal)
 {
-    public StateHook(T initial, ReactorComponent owner)
+    public Signal<T> Signal { get; } = signal;
+}
+
+internal sealed class WatchHook<T>(ReactorComponent owner) : IObserver<T>
+{
+    public T Rendered { get; set; } = default!;
+
+    public void OnNext(T value)
     {
-        Value = initial;
-        Set = value => owner.Dispatch(() => Apply(value, owner));
-        Update = change => owner.Dispatch(() => Apply(change(Value), owner));
+        if (!EqualityComparer<T>.Default.Equals(value, Rendered)) owner.Dispatch(owner.Invalidate);
     }
 
-    public T Value { get; private set; }
-    public Action<T> Set { get; }
-    public Action<Func<T, T>> Update { get; }
+    public void OnError(Exception error) => System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+    public void OnCompleted() { }
+}
 
-    private void Apply(T value, ReactorComponent owner)
-    {
-        if (EqualityComparer<T>.Default.Equals(Value, value)) return;
-        Value = value;
-        owner.Invalidate();
-    }
+internal sealed class CallbackHook<TDelegate> where TDelegate : Delegate
+{
+    public TDelegate Latest { get; set; } = default!;
+    public TDelegate? Stable { get; set; }
 }
 
 internal sealed class MemoHook<T>(T value, object?[] dependencies)

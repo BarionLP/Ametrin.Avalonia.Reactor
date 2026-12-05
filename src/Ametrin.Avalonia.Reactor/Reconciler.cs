@@ -19,12 +19,42 @@ internal static class Reconciler
         return Mount(next, parent);
     }
 
+    // A render that throws below a boundary leaves an empty placeholder, so this commit stays consistent, and the boundary switches to its fallback in the next flush.
     public static void RenderComponent(Node node)
     {
         node.Dirty = false;
-        var element = node.Component!.RunRender(node.Root.ResetHooksOnMismatch);
+        Element element;
+        try
+        {
+            element = node.Component!.RunRender(node.Root.ResetHooksOnMismatch);
+        }
+        catch (Exception error) when (FindBoundary(node) is { } boundary)
+        {
+            node.Component!.DiscardPendingEffects();
+            boundary.Error ??= error;
+            boundary.Root.Invalidate(boundary);
+            element = new ControlElement<Panel>();
+        }
         if (node.Children.Count == 0) node.Children.Add(Reconcile(null, element, node));
         else node.Children[0] = Reconcile(node.Children[0], element, node);
+    }
+
+    // Renders a node that was invalidated on its own, a component or a boundary.
+    public static void Rerender(Node node)
+    {
+        if (node.Component is not null) RenderComponent(node);
+        else if (node.Element is BoundaryElement boundary)
+        {
+            node.Dirty = false;
+            node.Children[0] = Reconcile(node.Children[0], BoundaryContent(node, boundary), node);
+        }
+    }
+
+    // Placement of components that share the replaced control has to move to the new one.
+    public static void PlaceOnNewControl(Node node)
+    {
+        for (var current = node; current is { OwnControl: null }; current = current.Parent)
+            if (current.Element is ComposedElement { Placement: { } placement }) ApplyPlacement(current, placement, placement);
     }
 
     public static void ReconcileChildren(Node parent, ReadOnlySpan<Element> next)
@@ -108,8 +138,9 @@ internal static class Reconciler
     private static bool CanReuse(Element old, Element next) => Equals(old.Key, next.Key) && (old, next) switch
     {
         (ControlElement a, ControlElement b) => a.ControlType == b.ControlType,
-        (ComponentElement a, ComponentElement b) => a.ComponentType == b.ComponentType,
+        (ComponentElement a, ComponentElement b) => a.Identity.Equals(b.Identity),
         (ProviderElement a, ProviderElement b) => a.Context == b.Context,
+        (BoundaryElement, BoundaryElement) => true,
         _ => false,
     };
 
@@ -136,6 +167,7 @@ internal static class Reconciler
                 UpdatePropertyHandlers(node, control);
                 ReconcileChildren(node, ChildrenOf(control));
                 UpdateCollectionSubscription(node, control);
+                UpdateItems(node, null, control);
                 control.RefTarget?.Attach(node.OwnControl);
                 break;
             case ComponentElement component:
@@ -144,9 +176,13 @@ internal static class Reconciler
             case ProviderElement provider:
                 node.Children.Add(Reconcile(null, provider.Child, node));
                 break;
+            case BoundaryElement boundary:
+                node.Children.Add(Reconcile(null, BoundaryContent(node, boundary), node));
+                break;
             default:
                 throw new NotSupportedException($"Cannot mount {element.GetType().Name}");
         }
+        if (element is ComposedElement composed) ApplyPlacement(node, null, composed.Placement);
         return node;
     }
 
@@ -173,12 +209,17 @@ internal static class Reconciler
                 UpdatePropertyHandlers(node, control);
                 ReconcileChildren(node, ChildrenOf(control));
                 UpdateCollectionSubscription(node, control);
+                UpdateItems(node, old, control);
                 if (old.RefTarget != control.RefTarget) old.RefTarget?.Detach(node.OwnControl!);
                 control.RefTarget?.Attach(node.OwnControl!);
                 break;
             case ProviderElement provider:
                 if (!Equals(((ProviderElement)previous).Value, provider.Value)) InvalidateConsumers(node);
                 node.Children[0] = Reconcile(node.Children[0], provider.Child, node);
+                break;
+            case BoundaryElement boundary:
+                node.Dirty = false;
+                node.Children[0] = Reconcile(node.Children[0], BoundaryContent(node, boundary), node);
                 break;
             case ComponentElement component when reset:
                 node.Component!.Unmount();
@@ -189,6 +230,59 @@ internal static class Reconciler
                 RenderComponent(node);
                 break;
         }
+        if (next is ComposedElement composed) ApplyPlacement(node, ((ComposedElement)previous).Placement, composed.Placement);
+    }
+
+    // Sets everything again when the root control changed, otherwise only what changed.
+    private static void ApplyPlacement(Node node, List<PropValue<AvaloniaProperty>>? previous, List<PropValue<AvaloniaProperty>>? next)
+    {
+        if (previous is null && next is null) return;
+        var control = node.Control;
+        var moved = !ReferenceEquals(node.PlacedControl, control);
+        if (next is not null)
+            foreach (var (property, value) in next)
+                if (moved || !TryFind(previous, property, out var old) || !Equals(old, value)) control.SetValue(property, value);
+        if (previous is not null && !moved)
+            foreach (var (property, _) in previous)
+                if (!TryFind(next, property, out _)) control.ClearValue(property);
+        node.PlacedControl = next is null ? null : control;
+    }
+
+    private static Node? FindBoundary(Node node)
+    {
+        for (var current = node.Parent; current is not null; current = current.Parent)
+            if (current is { Element: BoundaryElement, ShowsFallback: false }) return current;
+        return null;
+    }
+
+    private static Element BoundaryContent(Node node, BoundaryElement boundary)
+    {
+        node.ShowsFallback = node.Error is not null;
+        return node.Error is { } error ? boundary.Fallback(error, () => ResetBoundary(node)) : boundary.Child;
+    }
+
+    private static void ResetBoundary(Node node)
+    {
+        if (!node.Root.Dispatcher.CheckAccess())
+        {
+            node.Root.Dispatcher.Post(() => ResetBoundary(node));
+            return;
+        }
+        if (node.Unmounted || node.Error is null) return;
+        node.Error = null;
+        node.Root.Invalidate(node);
+    }
+
+    private static void UpdateItems(Node node, ControlElement? previous, ControlElement next)
+    {
+        if (node.OwnControl is not ItemsControl itemsControl) return;
+        if (next.Items is { } renderer)
+        {
+            if (itemsControl.ItemTemplate is not ReactorItemTemplate template || template.Owner != node)
+                itemsControl.ItemTemplate = template = new ReactorItemTemplate(node);
+            template.Update(renderer);
+        }
+        else if (previous?.Items is not null) itemsControl.ClearValue(ItemsControl.ItemTemplateProperty);
     }
 
     // dirty consumers below are rendered during the reconcile that follows, the rest in the next flush
@@ -196,7 +290,8 @@ internal static class Reconciler
     {
         if (provider.Consumers is not { } consumers) return;
         consumers.RemoveWhere(static consumer => consumer.Unmounted);
-        foreach (var consumer in consumers) provider.Root.Invalidate(consumer);
+        // consumers can live in item roots below the provider
+        foreach (var consumer in consumers) consumer.Root.Invalidate(consumer);
     }
 
     private static ReadOnlySpan<Element> ChildrenOf(ControlElement element)

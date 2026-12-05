@@ -9,11 +9,11 @@ internal sealed record ControlModel(string Name, string TypeName, ChildKind Kind
 
 internal sealed record MemberModel(string Name, string Field, string ValueType, bool IsSlot = false);
 
-internal sealed record OwnerModel(string ClassName, string Receiver, string TypeParameters, string Constraint, EquatableArray<MemberModel> Properties, EquatableArray<MemberModel> Events);
+internal sealed record OwnerModel(string ClassName, string Receiver, string TypeParameters, string Constraint, EquatableArray<MemberModel> Properties, EquatableArray<MemberModel> Events, bool IsAttached = false);
 
-internal sealed record GenerationModel(EquatableArray<ControlModel> Controls, EquatableArray<OwnerModel> Owners)
+internal sealed record GenerationModel(string Namespace, EquatableArray<ControlModel> Controls, EquatableArray<OwnerModel> Owners)
 {
-    public static GenerationModel Empty { get; } = new(ImmutableArray<ControlModel>.Empty, ImmutableArray<OwnerModel>.Empty);
+    public static GenerationModel Empty { get; } = new("", ImmutableArray<ControlModel>.Empty, ImmutableArray<OwnerModel>.Empty);
 }
 
 internal readonly struct EquatableArray<T>(ImmutableArray<T> items) : IEquatable<EquatableArray<T>>, IEnumerable<T> where T : IEquatable<T>

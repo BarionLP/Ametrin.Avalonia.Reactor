@@ -69,8 +69,8 @@ internal abstract class ChildSource
     public abstract List<Element> Elements();
 }
 
-// Caches the element of each item, so a collection change only renders the new items and the reconciler skips the rest.
-internal sealed class ChildSource<TItem>(IEnumerable<TItem> items, Func<TItem, Element> render) : ChildSource
+// Caches the element of each key, so a collection change only renders the new items and the reconciler skips the rest.
+internal sealed class ChildSource<TItem>(IEnumerable<TItem> items, Func<TItem, object> key, Func<TItem, Element> render) : ChildSource
 {
     private Dictionary<object, Element> cache = [];
     private Dictionary<object, Element> spare = [];
@@ -82,9 +82,9 @@ internal sealed class ChildSource<TItem>(IEnumerable<TItem> items, Func<TItem, E
         var elements = new List<Element>(cache.Count);
         foreach (var item in items)
         {
-            object key = item ?? throw new InvalidOperationException("For does not support null items");
-            if (!cache.TryGetValue(key, out var element)) element = render(item).WithKey(key);
-            spare[key] = element;
+            var itemKey = (item is null ? null : key(item)) ?? throw new InvalidOperationException("For does not support null items or keys");
+            if (!cache.TryGetValue(itemKey, out var element)) element = render(item).WithKey(itemKey);
+            spare[itemKey] = element;
             elements.Add(element);
         }
         (cache, spare) = (spare, cache);

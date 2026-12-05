@@ -116,7 +116,7 @@ public sealed class ReconcilerTests
             var (on, setOn) = use.State(false);
             Props.SetOn = setOn;
             Props.Renders++;
-            use.Effect(() => () => Props.Unmounted = true);
+            use.OnMount(() => () => Props.Unmounted = true);
             return on ? Button("on") : TextBlock("off");
         }
     }
@@ -189,24 +189,24 @@ public sealed class ReconcilerTests
     }
 
     [Test]
-    public async Task ItemTemplateResetsStateButKeepsControlsWhenTheItemChanges()
+    public async Task VirtualizedItemsSeeContextAndKeepStateOnlyForTheSameKey()
     {
         var result = await Ui.Run(() =>
         {
-            var host = Ui.Mount(ListBox().ItemsSource(new[] { 2, 3 }).ItemTemplate(ItemTemplate<Square, int>()));
+            var host = Ui.Mount(Provide(Unit, "px", ListBox().For(new[] { 2, 3 }, item => item % 10, item => Component<InitialSquare, int>(item))));
             var blocks = host.GetVisualDescendants().OfType<TextBlock>().ToArray();
             var texts = string.Join(",", blocks.Select(t => t.Text));
-            ((Control)blocks[0].Parent!).DataContext = 5;
-            return (texts, blocks[0].Text, ReferenceEquals(host.GetVisualDescendants().OfType<TextBlock>().First(), blocks[0]));
+            var itemHost = (Control)blocks[0].Parent!;
+            itemHost.DataContext = 12;
+            var sameKey = blocks[0].Text;
+            itemHost.DataContext = 5;
+            return (texts, sameKey, blocks[0].Text, ReferenceEquals(host.GetVisualDescendants().OfType<TextBlock>().First(), blocks[0]));
         });
 
-        await Assert.That(result).IsEqualTo(("4,9", "25", true));
+        await Assert.That(result).IsEqualTo(("4px,9px", "4px", "25px", true));
     }
 
-    private sealed class Square : ReactorComponent<int>
-    {
-        protected override Element Render(Use use) => Component<InitialSquare, int>(Props);
-    }
+    private static readonly Context<string> Unit = new();
 
     // Shows the square of its first props, so the text only changes when its state resets.
     private sealed class InitialSquare : ReactorComponent<int>
@@ -214,7 +214,7 @@ public sealed class ReconcilerTests
         protected override Element Render(Use use)
         {
             var (initial, _) = use.State(Props);
-            return TextBlock($"{initial * initial}");
+            return TextBlock($"{initial * initial}{use.Context(Unit)}");
         }
     }
 }

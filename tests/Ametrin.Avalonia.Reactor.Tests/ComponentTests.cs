@@ -217,7 +217,7 @@ public sealed class ComponentTests
         protected override Element Render(Use use)
         {
             var (log, dependency) = Props;
-            use.Effect(() =>
+            use.OnChange(() =>
             {
                 log.Add($"run {dependency}");
                 return () => log.Add($"cleanup {dependency}");
@@ -247,9 +247,9 @@ public sealed class ComponentTests
     {
         protected override Element Render(Use use)
         {
-            var name = use.Property(Props.Person, p => p.Name);
-            var count = use.Observable(Props.Count, "");
-            var status = use.Signal(Props.Status);
+            var name = use.Watch(Props.Person, p => p.Name);
+            var count = use.Watch(Props.Count, "");
+            var status = use.Watch(Props.Status);
             return TextBlock($"{name} {count} {status}");
         }
     }
@@ -261,8 +261,13 @@ public sealed class ComponentTests
         protected override Element Render(Use use)
         {
             var (requests, renders, id) = Props;
-            var user = use.Async(_ => (requests[id] = new()).Task, "none", id);
-            var text = $"{user.Value} {(user.IsPending.Value ? "pending" : "done")}";
+            var user = use.Async(_ => (requests[id] = new()).Task, id);
+            var text = user switch
+            {
+                Loading<string> => "none pending",
+                Loaded<string> loaded => $"{loaded.Value} {(loaded.IsReloading ? "pending" : "done")}",
+                Failed<string> failed => failed.Error.Message,
+            };
             renders.Add(text);
             return TextBlock(text);
         }

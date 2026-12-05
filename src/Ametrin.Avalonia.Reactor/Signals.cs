@@ -12,6 +12,8 @@ public sealed class Signal<T>(T initial) : IReadOnlySignal<T>
     private IObserver<T>[] observers = [];
     private T current = initial;
     private int version;
+    private Action<T>? set;
+    private Action<Func<T, T>>? update;
 
     public T Value
     {
@@ -25,10 +27,13 @@ public sealed class Signal<T>(T initial) : IReadOnlySignal<T>
         }
     }
 
-    public void Update(Func<T, T> update)
-    {
-        lock (gate) Write(update(current));
-    }
+    // Stable delegates, so they can be passed as props without breaking equality.
+    public Action<T> Set => set ??= value => Value = value;
+    public Action<Func<T, T>> Update => update ??= Apply;
+
+    public void Deconstruct(out T value, out Action<T> set) => (value, set) = (Value, Set);
+
+    public void Deconstruct(out T value, out Action<T> set, out Action<Func<T, T>> update) => (value, set, update) = (Value, Set, Update);
 
     public IDisposable Subscribe(IObserver<T> observer)
     {
@@ -38,6 +43,12 @@ public sealed class Signal<T>(T initial) : IReadOnlySignal<T>
             observer.OnNext(current);
         }
         return new Subscription(this, observer);
+    }
+
+    // Applies the change to the latest value, so several updates build on each other.
+    private void Apply(Func<T, T> change)
+    {
+        lock (gate) Write(change(current));
     }
 
     // Notifies under the lock so concurrent writers cannot deliver values out of order. A write from inside an observer supersedes the rest of the outer notification.
@@ -64,44 +75,44 @@ public sealed class Signal<T>(T initial) : IReadOnlySignal<T>
     }
 }
 
-// Keeps the previous value while a load runs. Starting a load cancels the running one, and results of cancelled loads are dropped.
-public sealed class AsyncValue<T>(T initial) : IReadOnlySignal<T>
+public closed record AsyncState<T>;
+
+// Nothing loaded yet.
+public sealed record Loading<T> : AsyncState<T>;
+
+// Keeps the value while a newer load runs, IsReloading tells whether one does.
+public sealed record Loaded<T>(T Value, bool IsReloading = false) : AsyncState<T>;
+
+public sealed record Failed<T>(Exception Error) : AsyncState<T>;
+
+// Starting a load cancels the running one, and results of cancelled loads are dropped.
+public sealed class AsyncValue<T> : IReadOnlySignal<AsyncState<T>>
 {
-    private readonly Signal<T> current = new(initial);
-    private readonly Signal<bool> isPending = new(false);
-    private readonly Signal<Exception?> error = new(null);
+    private readonly Signal<AsyncState<T>> state = new(new Loading<T>());
     private CancellationTokenSource? running;
     private Func<CancellationToken, Task<T>>? lastLoad;
 
-    public T Value
-    {
-        get => current.Value;
-        set => current.Value = value;
-    }
-
-    public IReadOnlySignal<bool> IsPending => isPending;
-    public IReadOnlySignal<Exception?> Error => error;
+    public AsyncState<T> Value => state.Value;
 
     public async Task Load(Func<CancellationToken, Task<T>> load)
     {
+        // not disposed: a newer load may still cancel it, and without timers there is nothing to release
         var cts = new CancellationTokenSource();
         Interlocked.Exchange(ref running, cts)?.Cancel();
         lastLoad = load;
-        isPending.Value = true;
+        state.Update(current => current is Loaded<T> loaded ? loaded with { IsReloading = true } : new Loading<T>());
         try
         {
             var result = await load(cts.Token);
-            if (cts.IsCancellationRequested) return;
-            error.Value = null;
-            current.Value = result;
+            if (!cts.IsCancellationRequested) state.Value = new Loaded<T>(result);
         }
         catch (Exception e)
         {
-            if (!cts.IsCancellationRequested) error.Value = e;
+            if (!cts.IsCancellationRequested) state.Value = new Failed<T>(e);
         }
         finally
         {
-            if (Interlocked.CompareExchange(ref running, null, cts) == cts) isPending.Value = false;
+            Interlocked.CompareExchange(ref running, null, cts);
         }
     }
 
@@ -110,10 +121,8 @@ public sealed class AsyncValue<T>(T initial) : IReadOnlySignal<T>
     public void Cancel()
     {
         Interlocked.Exchange(ref running, null)?.Cancel();
-        isPending.Value = false;
+        state.Update(current => current is Loaded<T> { IsReloading: true } loaded ? loaded with { IsReloading = false } : current);
     }
 
-    public IDisposable Subscribe(IObserver<T> observer) => current.Subscribe(observer);
-
-    internal void MarkPending() => isPending.Value = true;
+    public IDisposable Subscribe(IObserver<AsyncState<T>> observer) => state.Subscribe(observer);
 }

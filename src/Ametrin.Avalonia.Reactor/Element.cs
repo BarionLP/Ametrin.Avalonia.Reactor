@@ -7,6 +7,17 @@ namespace Ametrin.Avalonia.Reactor;
 public abstract class Element
 {
     public object? Key { get; internal set; }
+
+    private protected static void Put<TProperty>(List<PropValue<TProperty>> props, TProperty property, object? value) where TProperty : class
+    {
+        for (var i = 0; i < props.Count; i++)
+        {
+            if (props[i].Property != property) continue;
+            props[i] = new(property, value);
+            return;
+        }
+        props.Add(new(property, value));
+    }
 }
 
 internal sealed record EventBinding(Action<RoutedEventArgs> Handler, RoutingStrategies Routes, bool HandledEventsToo);
@@ -43,21 +54,11 @@ public abstract class ControlElement : Element
     internal Element[] ChildElements { get; private protected set; } = [];
     internal ChildSource? Source { get; set; }
     internal ControlRef? RefTarget { get; set; }
+    internal ItemRenderer? Items { get; set; }
     internal abstract Type ControlType { get; }
     internal abstract Control Create();
 
     internal void SetPlain(PlainProperty property, object? value) => Put(PlainProps ??= [], property, value);
-
-    private protected static void Put<TProperty>(List<PropValue<TProperty>> props, TProperty property, object? value) where TProperty : class
-    {
-        for (var i = 0; i < props.Count; i++)
-        {
-            if (props[i].Property != property) continue;
-            props[i] = new(property, value);
-            return;
-        }
-        props.Add(new(property, value));
-    }
 }
 
 public sealed class ControlElement<T> : ControlElement where T : Control, new()
@@ -113,18 +114,64 @@ public sealed class ControlElement<T> : ControlElement where T : Control, new()
     }
 }
 
-public sealed class ComponentElement : Element
+// Elements without a control of their own, they render to the control of their content.
+public abstract class ComposedElement : Element
 {
-    internal ComponentElement(Type componentType, Func<ReactorComponent> create, object? props)
+    private protected ComposedElement() { }
+
+    internal List<PropValue<AvaloniaProperty>>? Placement { get; private set; }
+
+    // Applies to the control this element renders to, meant for placing it, like Grid.Column. Changing it does not render anything.
+    public TElement Set<TElement, TValue>(AvaloniaProperty<TValue> property, TValue value) where TElement : ComposedElement
     {
-        ComponentType = componentType;
+        Put(Placement ??= [], property, value);
+        return (TElement)this;
+    }
+}
+
+public sealed class ComponentElement : ComposedElement
+{
+    // identity is the component type, or the render method of a function component
+    internal ComponentElement(object identity, Func<ReactorComponent> create, object? props)
+    {
+        Identity = identity;
         Create = create;
         Props = props;
     }
 
-    internal Type ComponentType { get; }
+    internal object Identity { get; }
     internal Func<ReactorComponent> Create { get; }
     internal object? Props { get; }
+}
+
+// Shows the fallback when a component below throws during render. Reset renders the child again.
+public sealed class BoundaryElement : ComposedElement
+{
+    internal BoundaryElement(Element child, Func<Exception, Action, Element> fallback)
+    {
+        Child = child;
+        Fallback = fallback;
+    }
+
+    internal Element Child { get; }
+    internal Func<Exception, Action, Element> Fallback { get; }
+}
+
+// Equal when the render method, its captured state and the props are, so static lambdas keep the equal-props skip.
+internal sealed record FunctionProps(Delegate Render, object? Props)
+{
+    public bool Equals(FunctionProps? other) => other is not null && Render.Method == other.Render.Method && ReferenceEquals(Render.Target, other.Render.Target) && Equals(Props, other.Props);
+    public override int GetHashCode() => HashCode.Combine(Render.Method, Props);
+}
+
+internal sealed class FunctionComponent : ReactorComponent<FunctionProps>
+{
+    protected override Element Render(Use use) => ((Func<Use, Element>)Props.Render)(use);
+}
+
+internal sealed class FunctionComponent<TProps> : ReactorComponent<FunctionProps>
+{
+    protected override Element Render(Use use) => ((Func<Use, TProps, Element>)Props.Render)(use, (TProps)Props.Props!);
 }
 
 internal sealed class RootElement : Element
@@ -152,10 +199,30 @@ public static class ElementExtensions
         return element;
     }
 
-    // Items are keys, so they must be unique and not null. A collection that raises CollectionChanged updates the children incrementally, and must be changed on the UI thread.
+    // Items are their own keys, so they must be unique and not null. A collection that raises CollectionChanged updates the children incrementally, and must be changed on the UI thread.
     public static ControlElement<T> For<T, TItem>(this ControlElement<T> element, IEnumerable<TItem> items, Func<TItem, Element> render) where T : Panel, new()
+        => element.For(items, static item => item!, render);
+
+    // For items without unique identity, like records with equal values. Keys must be unique and not null.
+    public static ControlElement<T> For<T, TItem>(this ControlElement<T> element, IEnumerable<TItem> items, Func<TItem, object> key, Func<TItem, Element> render) where T : Panel, new()
     {
-        element.Source = new ChildSource<TItem>(items, render);
+        element.Source = new ChildSource<TItem>(items, key, render);
+        return element;
+    }
+}
+
+// Separate from ElementExtensions because the overloads only differ from the panel ones by their constraint.
+public static class ItemsForExtensions
+{
+    // Virtualized when the control virtualizes. Each realized item renders in its own root that still sees the providers and boundaries above.
+    public static ControlElement<T> For<T, TItem>(this ControlElement<T> element, IEnumerable<TItem> items, Func<TItem, Element> render) where T : ItemsControl, new()
+        => element.For(items, static item => item!, render);
+
+    // A recycled container keeps its state while the key of its new item matches the old one.
+    public static ControlElement<T> For<T, TItem>(this ControlElement<T> element, IEnumerable<TItem> items, Func<TItem, object> key, Func<TItem, Element> render) where T : ItemsControl, new()
+    {
+        element.Set(ItemsControl.ItemsSourceProperty, items);
+        element.Items = new ItemRenderer(item => item is TItem typed ? render(typed) : null, item => item is TItem typed ? key(typed) : null);
         return element;
     }
 }
