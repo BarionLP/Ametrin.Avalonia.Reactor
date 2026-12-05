@@ -88,6 +88,7 @@ internal static class Reconciler
         if (node.Subscriptions is { } subscriptions)
             foreach (var subscription in subscriptions.Values) subscription.Dispose();
         node.ObservedCollection?.CollectionChanged -= node.CollectionHandler;
+        if (node.Element is ControlElement { RefTarget: { } target }) target.Detach(node.OwnControl!);
     }
 
     public static void RefreshChildren(Node node)
@@ -108,6 +109,7 @@ internal static class Reconciler
     {
         (ControlElement a, ControlElement b) => a.ControlType == b.ControlType,
         (ComponentElement a, ComponentElement b) => a.ComponentType == b.ComponentType,
+        (ProviderElement a, ProviderElement b) => a.Context == b.Context,
         _ => false,
     };
 
@@ -134,9 +136,13 @@ internal static class Reconciler
                 UpdatePropertyHandlers(node, control);
                 ReconcileChildren(node, ChildrenOf(control));
                 UpdateCollectionSubscription(node, control);
+                control.RefTarget?.Attach(node.OwnControl);
                 break;
             case ComponentElement component:
                 MountComponent(node, component);
+                break;
+            case ProviderElement provider:
+                node.Children.Add(Reconcile(null, provider.Child, node));
                 break;
             default:
                 throw new NotSupportedException($"Cannot mount {element.GetType().Name}");
@@ -167,6 +173,12 @@ internal static class Reconciler
                 UpdatePropertyHandlers(node, control);
                 ReconcileChildren(node, ChildrenOf(control));
                 UpdateCollectionSubscription(node, control);
+                if (old.RefTarget != control.RefTarget) old.RefTarget?.Detach(node.OwnControl!);
+                control.RefTarget?.Attach(node.OwnControl!);
+                break;
+            case ProviderElement provider:
+                if (!Equals(((ProviderElement)previous).Value, provider.Value)) InvalidateConsumers(node);
+                node.Children[0] = Reconcile(node.Children[0], provider.Child, node);
                 break;
             case ComponentElement component when reset:
                 node.Component!.Unmount();
@@ -177,6 +189,14 @@ internal static class Reconciler
                 RenderComponent(node);
                 break;
         }
+    }
+
+    // dirty consumers below are rendered during the reconcile that follows, the rest in the next flush
+    private static void InvalidateConsumers(Node provider)
+    {
+        if (provider.Consumers is not { } consumers) return;
+        consumers.RemoveWhere(static consumer => consumer.Unmounted);
+        foreach (var consumer in consumers) provider.Root.Invalidate(consumer);
     }
 
     private static ReadOnlySpan<Element> ChildrenOf(ControlElement element)
@@ -278,10 +298,12 @@ internal static class Reconciler
             foreach (var routedEvent in events.Keys)
             {
                 if (!(node.AttachedEvents ??= []).Add(routedEvent)) continue;
+                // subscribes to everything once, the current binding decides which invocations it wants
                 node.OwnControl!.AddHandler(routedEvent, (EventHandler<RoutedEventArgs>)((_, args) =>
                 {
-                    if (node.Handlers is { } handlers && handlers.TryGetValue(routedEvent, out var handler)) handler(args);
-                }));
+                    if (node.Handlers is { } handlers && handlers.TryGetValue(routedEvent, out var binding) && binding.Routes.HasFlag(args.Route) && (binding.HandledEventsToo || !args.Handled))
+                        binding.Handler(args);
+                }), routedEvent.RoutingStrategies, handledEventsToo: true);
             }
         }
         node.Handlers = next.Events;

@@ -37,7 +37,7 @@ public sealed class ElementGenerator : IIncrementalGenerator
             switch (control.Kind)
             {
                 case ChildKind.Panel:
-                    source.AppendLine($"    public static {element} {control.Name}(params global::System.ReadOnlySpan<{Element}> children) => new {element}().Children(children);");
+                    source.AppendLine($"    public static {element} {control.Name}(params global::System.ReadOnlySpan<{Element}?> children) => new {element}().Children(children);");
                     break;
                 case ChildKind.Content:
                     source.AppendLine($"    public static {element} {control.Name}({Element} child) => new {element}().Children(child);");
@@ -69,6 +69,8 @@ public sealed class ElementGenerator : IIncrementalGenerator
         {
             source.AppendLine($"    public static {owner.Receiver} {evt.Name}{owner.TypeParameters}({signature}, global::System.Action<{evt.ValueType}> handler){owner.Constraint} => element.On({evt.Field}, handler);");
             source.AppendLine($"    public static {owner.Receiver} {evt.Name}{owner.TypeParameters}({signature}, global::System.Action handler){owner.Constraint} => element.On({evt.Field}, _ => handler());");
+            source.AppendLine($"    public static {owner.Receiver} {evt.Name}{owner.TypeParameters}({signature}, global::System.Func<{evt.ValueType}, global::System.Threading.Tasks.Task> handler){owner.Constraint} => element.On({evt.Field}, handler);");
+            source.AppendLine($"    public static {owner.Receiver} {evt.Name}{owner.TypeParameters}({signature}, global::System.Func<global::System.Threading.Tasks.Task> handler){owner.Constraint} => element.On({evt.Field}, (global::System.Func<{evt.ValueType}, global::System.Threading.Tasks.Task>)(_ => handler()));");
         }
         return source.AppendLine("}").ToString();
     }

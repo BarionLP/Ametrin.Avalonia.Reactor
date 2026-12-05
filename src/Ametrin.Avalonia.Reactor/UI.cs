@@ -10,6 +10,8 @@ public static partial class UI
 
     public static ComponentElement Component<TComponent, TProps>(TProps props) where TComponent : ReactorComponent<TProps>, new() => new(typeof(TComponent), static () => new TComponent(), props);
 
+    public static ProviderElement Provide<T>(Context<T> context, T value, Element child) => new(context, value, child);
+
     public static IDataTemplate ItemTemplate<TComponent, TItem>() where TComponent : ReactorComponent<TItem>, new() => ItemTemplateCache<TComponent, TItem>.Instance;
 }
 

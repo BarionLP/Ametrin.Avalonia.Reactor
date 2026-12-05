@@ -8,7 +8,7 @@ internal sealed class ModelBuilder
 {
     private const string AttributeName = "Ametrin.Avalonia.Reactor.GenerateElementsAttribute";
     private const string ElementType = "global::Ametrin.Avalonia.Reactor.ControlElement";
-    private static readonly HashSet<string> ReservedNames = ["Set", "On", "OnChanged", "Children", "WithKey", "Key", "Equals", "GetHashCode", "GetType", "ToString", "MemberwiseClone", "Component"];
+    private static readonly HashSet<string> ReservedNames = ["Set", "On", "OnChanged", "Children", "WithKey", "Key", "Ref", "Equals", "GetHashCode", "GetType", "ToString", "MemberwiseClone", "Component"];
     // Object properties that show a control but have no matching template property. Content is left out because it already takes children.
     private static readonly HashSet<string> ExtraSlots = ["Tip", "InnerLeftContent", "InnerRightContent"];
     private static readonly HashSet<string> SkippedAttributes = ["System.ObsoleteAttribute", "System.Diagnostics.CodeAnalysis.ExperimentalAttribute", "Avalonia.Metadata.UnstableAttribute"];
@@ -143,6 +143,8 @@ internal sealed class ModelBuilder
         ITypeSymbol valueType;
         if (Is(type, styledProperty)) valueType = type.TypeArguments[0];
         else if (Is(type, directProperty) && HasPublicSetter(owner, name)) valueType = type.TypeArguments[1];
+        // attached properties that are also exposed as an instance property (like TextBlock.TextWrapping) describe the owner itself, unlike Grid.Row
+        else if (Is(type, attachedProperty) && HasPublicSetter(owner, name)) valueType = type.TypeArguments[0];
         else return null;
 
         return IsPublic(valueType) ? new(name, FieldAccess(field), valueType.ToDisplayString(TypeFormat), IsSlot(owner, name, valueType)) : null;

@@ -35,6 +35,17 @@ public abstract class ReactorComponent
         node!.Root.QueueEffect(hook, effect);
     }
 
+    internal T ReadContext<T>(Context<T> context)
+    {
+        for (var current = node!.Parent; current is not null; current = current.Parent)
+        {
+            if (current.Element is not ProviderElement provider || provider.Context != context) continue;
+            (current.Consumers ??= []).Add(node);
+            return (T)provider.Value!;
+        }
+        return context.Default;
+    }
+
     internal virtual void SetProps(object? props) { }
 
     internal void Attach(Node owner, object? props)

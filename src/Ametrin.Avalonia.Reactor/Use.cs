@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Avalonia.Controls;
 
 namespace Ametrin.Avalonia.Reactor;
 
@@ -12,6 +13,11 @@ public readonly ref struct Use
     public StateHandle<T> State<T>(T initial) => component.State(initial);
 
     public T Memo<T>(Func<T> factory, params ReadOnlySpan<object?> dependencies) => component.Memo(factory, dependencies);
+
+    // Not a hook, so it may be called conditionally. The component re-renders when the provided value changes.
+    public T Context<T>(Context<T> context) => component.ReadContext(context);
+
+    public ControlRef<T> Ref<T>() where T : Control => Memo(static () => new ControlRef<T>());
 
     public void Effect(Func<Action?> effect, params ReadOnlySpan<object?> dependencies) => component.Effect(effect, dependencies);
 

@@ -9,6 +9,14 @@ public abstract class Element
     public object? Key { get; internal set; }
 }
 
+internal sealed record EventBinding(Action<RoutedEventArgs> Handler, RoutingStrategies Routes, bool HandledEventsToo);
+
+internal static class AsyncHandler
+{
+    // async void hands exceptions to the dispatcher's synchronization context, exactly like a throwing synchronous handler
+    public static async void Run(Task task) => await task;
+}
+
 internal readonly record struct PropValue<TProperty>(TProperty Property, object? Value);
 
 public abstract class PlainProperty
@@ -30,10 +38,11 @@ public abstract class ControlElement : Element
 {
     internal List<PropValue<AvaloniaProperty>> Props { get; } = [];
     internal List<PropValue<PlainProperty>>? PlainProps { get; private set; }
-    internal Dictionary<RoutedEvent, Action<RoutedEventArgs>>? Events { get; private protected set; }
+    internal Dictionary<RoutedEvent, EventBinding>? Events { get; private protected set; }
     internal Dictionary<AvaloniaProperty, Action<object?>>? PropertyHandlers { get; private protected set; }
     internal Element[] ChildElements { get; private protected set; } = [];
     internal ChildSource? Source { get; set; }
+    internal ControlRef? RefTarget { get; set; }
     internal abstract Type ControlType { get; }
     internal abstract Control Create();
 
@@ -76,11 +85,16 @@ public sealed class ControlElement<T> : ControlElement where T : Control, new()
         return this;
     }
 
-    public ControlElement<T> On<TArgs>(RoutedEvent<TArgs> routedEvent, Action<TArgs> handler) where TArgs : RoutedEventArgs
+    // The defaults match Avalonia's AddHandler. Use RoutingStrategies.Tunnel or handledEventsToo to see events a control handles itself, like Enter in a TextBox.
+    public ControlElement<T> On<TArgs>(RoutedEvent<TArgs> routedEvent, Action<TArgs> handler, RoutingStrategies routes = RoutingStrategies.Direct | RoutingStrategies.Bubble, bool handledEventsToo = false) where TArgs : RoutedEventArgs
     {
-        (Events ??= [])[routedEvent] = args => handler((TArgs)args);
+        (Events ??= [])[routedEvent] = new(args => handler((TArgs)args), routes, handledEventsToo);
         return this;
     }
+
+    // Exceptions surface on the dispatcher like those of synchronous handlers instead of being lost.
+    public ControlElement<T> On<TArgs>(RoutedEvent<TArgs> routedEvent, Func<TArgs, Task> handler, RoutingStrategies routes = RoutingStrategies.Direct | RoutingStrategies.Bubble, bool handledEventsToo = false) where TArgs : RoutedEventArgs
+        => On(routedEvent, (TArgs args) => AsyncHandler.Run(handler(args)), routes, handledEventsToo);
 
     public ControlElement<T> OnChanged<TValue>(AvaloniaProperty<TValue> property, Action<TValue> handler)
     {
@@ -88,9 +102,13 @@ public sealed class ControlElement<T> : ControlElement where T : Control, new()
         return this;
     }
 
-    public ControlElement<T> Children(params ReadOnlySpan<Element> children)
+    // null entries are skipped, so children can be conditional
+    public ControlElement<T> Children(params ReadOnlySpan<Element?> children)
     {
-        ChildElements = [.. ChildElements, .. children];
+        List<Element> all = [.. ChildElements];
+        foreach (var child in children)
+            if (child is not null) all.Add(child);
+        ChildElements = [.. all];
         return this;
     }
 }
@@ -119,6 +137,12 @@ public static class ElementExtensions
     public static TElement WithKey<TElement>(this TElement element, object key) where TElement : Element
     {
         element.Key = key;
+        return element;
+    }
+
+    public static ControlElement<T> Ref<T, TControl>(this ControlElement<T> element, ControlRef<TControl> target) where T : TControl, new() where TControl : Control
+    {
+        element.RefTarget = target;
         return element;
     }
 
