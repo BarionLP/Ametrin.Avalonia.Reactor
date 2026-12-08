@@ -14,6 +14,8 @@ internal sealed class Node(Element element, Node? parent, ReactorRoot root)
     public ReactorRoot Root { get; } = root;
     public int Depth { get; } = parent is null ? 0 : parent.Depth + 1;
     public List<Node> Children { get; set; } = [];
+    // position among the unkeyed children of the parent, used to match it on the next render
+    public int Slot { get; set; }
     public Dictionary<AvaloniaProperty, Node>? Slots { get; set; }
     public AvaloniaProperty? SlotProperty { get; set; }
     public ReactorComponent? Component { get; set; }

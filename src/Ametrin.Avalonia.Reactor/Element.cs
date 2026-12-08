@@ -52,6 +52,8 @@ public abstract class ControlElement : Element
     internal Dictionary<RoutedEvent, EventBinding>? Events { get; private protected set; }
     internal Dictionary<AvaloniaProperty, Action<object?>>? PropertyHandlers { get; private protected set; }
     internal Element[] ChildElements { get; private protected set; } = [];
+    // per child, its position among the unkeyed children including null entries. -1 for keyed children.
+    internal int[] ChildSlots { get; private protected set; } = [];
     internal ChildSource? Source { get; set; }
     internal ControlRef? RefTarget { get; set; }
     internal ItemRenderer? Items { get; set; }
@@ -103,15 +105,26 @@ public sealed class ControlElement<T> : ControlElement where T : Control, new()
         return this;
     }
 
-    // null entries are skipped, so children can be conditional
+    // null entries render nothing but keep their position, so siblings after a conditional child are not remounted when it appears
     public ControlElement<T> Children(params ReadOnlySpan<Element?> children)
     {
         List<Element> all = [.. ChildElements];
+        List<int> slots = [.. ChildSlots];
         foreach (var child in children)
-            if (child is not null) all.Add(child);
+        {
+            if (child is not null)
+            {
+                all.Add(child);
+                slots.Add(child.Key is null ? unkeyedSlots : -1);
+            }
+            if (child?.Key is null) unkeyedSlots++;
+        }
         ChildElements = [.. all];
+        ChildSlots = [.. slots];
         return this;
     }
+
+    private int unkeyedSlots;
 }
 
 // Elements without a control of their own, they render to the control of their content.

@@ -173,6 +173,23 @@ public sealed class ReconcilerTests
     }
 
     [Test]
+    public async Task ConditionalChildrenDoNotRemountTheirSiblings()
+    {
+        var result = await Ui.Run(() =>
+        {
+            var host = Ui.Mount(StackPanel(null, TextBox()));
+            var panel = (StackPanel)host.Child!;
+            var input = panel.Children[0];
+            host.Render(StackPanel(TextBlock("hint"), TextBox()));
+            var keptWhenShown = ReferenceEquals(input, panel.Children[1]);
+            host.Render(StackPanel(null, TextBox()));
+            return (keptWhenShown, ReferenceEquals(input, panel.Children[0]), panel.Children.Count);
+        });
+
+        await Assert.That(result).IsEqualTo((true, true, 1));
+    }
+
+    [Test]
     public async Task ChangedControlTypeReplacesTheControl()
     {
         var (sameType, childType) = await Ui.Run(() =>

@@ -57,22 +57,33 @@ internal static class Reconciler
             if (current.Element is ComposedElement { Placement: { } placement }) ApplyPlacement(current, placement, placement);
     }
 
-    public static void ReconcileChildren(Node parent, ReadOnlySpan<Element> next)
+    // Without slots, unkeyed children take consecutive positions.
+    public static void ReconcileChildren(Node parent, ReadOnlySpan<Element> next, ReadOnlySpan<int> slots = default)
     {
         var old = parent.Children;
         if (next.Length == 0 && old.Count == 0) return;
 
         // Keys stay in the map with a null node once used, which also catches duplicates.
         Dictionary<object, Node?>? keyed = null;
+        Dictionary<int, Node>? unkeyed = null;
         foreach (var child in old)
-            if (child.Element.Key is { } key) (keyed ??= []).Add(key, child);
-
-        var cursor = 0;
-        var result = new List<Node>(next.Length);
-        foreach (var element in next)
         {
-            Node? match;
-            if (element.Key is not { } key) match = NextUnkeyed(old, ref cursor);
+            if (child.Element.Key is { } key) (keyed ??= []).Add(key, child);
+            else (unkeyed ??= []).Add(child.Slot, child);
+        }
+
+        var nextSlot = 0;
+        var result = new List<Node>(next.Length);
+        for (var i = 0; i < next.Length; i++)
+        {
+            var element = next[i];
+            Node? match = null;
+            var position = -1;
+            if (element.Key is not { } key)
+            {
+                position = slots.IsEmpty ? nextSlot++ : slots[i];
+                unkeyed?.Remove(position, out match);
+            }
             else
             {
                 ref var slot = ref CollectionsMarshal.GetValueRefOrAddDefault(keyed ??= [], key, out var seen);
@@ -80,13 +91,16 @@ internal static class Reconciler
                 match = slot;
                 slot = null;
             }
-            result.Add(Reconcile(match, element, parent));
+            var node = Reconcile(match, element, parent);
+            node.Slot = position;
+            result.Add(node);
         }
 
         if (keyed is not null)
             foreach (var stale in keyed.Values)
                 if (stale is not null) Unmount(stale);
-        while (NextUnkeyed(old, ref cursor) is { } stale) Unmount(stale);
+        if (unkeyed is not null)
+            foreach (var stale in unkeyed.Values) Unmount(stale);
 
         parent.Children = result;
         SyncHost(parent.Host, result);
@@ -123,7 +137,7 @@ internal static class Reconciler
 
     public static void RefreshChildren(Node node)
     {
-        if (!node.Unmounted && node.Element is ControlElement element) ReconcileChildren(node, ChildrenOf(element));
+        if (!node.Unmounted && node.Element is ControlElement element) ReconcileChildren(node, ChildrenOf(element), SlotsOf(element));
     }
 
     public static void RestoreControlledValues(Node node)
@@ -144,16 +158,6 @@ internal static class Reconciler
         _ => false,
     };
 
-    private static Node? NextUnkeyed(List<Node> nodes, ref int cursor)
-    {
-        while (cursor < nodes.Count)
-        {
-            var node = nodes[cursor++];
-            if (node.Element.Key is null) return node;
-        }
-        return null;
-    }
-
     private static Node Mount(Element element, Node parent)
     {
         var node = new Node(element, parent, parent.Root);
@@ -165,7 +169,7 @@ internal static class Reconciler
                 UpdatePlainProps(node.OwnControl, null, control.PlainProps);
                 UpdateEvents(node, control);
                 UpdatePropertyHandlers(node, control);
-                ReconcileChildren(node, ChildrenOf(control));
+                ReconcileChildren(node, ChildrenOf(control), SlotsOf(control));
                 UpdateCollectionSubscription(node, control);
                 UpdateItems(node, null, control);
                 control.RefTarget?.Attach(node.OwnControl);
@@ -207,7 +211,7 @@ internal static class Reconciler
                 UpdatePlainProps(node.OwnControl!, old.PlainProps, control.PlainProps);
                 UpdateEvents(node, control);
                 UpdatePropertyHandlers(node, control);
-                ReconcileChildren(node, ChildrenOf(control));
+                ReconcileChildren(node, ChildrenOf(control), SlotsOf(control));
                 UpdateCollectionSubscription(node, control);
                 UpdateItems(node, old, control);
                 if (old.RefTarget != control.RefTarget) old.RefTarget?.Detach(node.OwnControl!);
@@ -293,6 +297,8 @@ internal static class Reconciler
         // consumers can live in item roots below the provider
         foreach (var consumer in consumers) consumer.Root.Invalidate(consumer);
     }
+
+    private static ReadOnlySpan<int> SlotsOf(ControlElement element) => element.Source is null ? element.ChildSlots : default;
 
     private static ReadOnlySpan<Element> ChildrenOf(ControlElement element)
     {
